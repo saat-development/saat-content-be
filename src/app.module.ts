@@ -9,8 +9,6 @@ import { OwnersModule } from './modules/owners/owners.module';
 import { BranchesModule } from './modules/branches/branches.module';
 import { MachinesModule } from './modules/machines/machines.module';
 import { QrModule } from './modules/qr/qr.module';
-import { ProductsModule } from './modules/products/products.module';
-import { OrdersModule } from './modules/orders/orders.module';
 import { UsageModule } from './modules/usage/usage.module';
 import { RevenueModule } from './modules/revenue/revenue.module';
 import { InvestorsModule } from './modules/investors/investors.module';
@@ -44,8 +42,6 @@ import { MediaModule } from './modules/media/media.module';
     BranchesModule,
     MachinesModule,
     QrModule,
-    ProductsModule,
-    OrdersModule,
     UsageModule,
     RevenueModule,
     InvestorsModule,
