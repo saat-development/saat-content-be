@@ -15,7 +15,6 @@ import { InvestorsModule } from './modules/investors/investors.module';
 import { RevenueSplitModule } from './modules/revenue-split/revenue-split.module';
 import { PayoutsModule } from './modules/payouts/payouts.module';
 import { CmsModule } from './modules/cms/cms.module';
-import { OwnerPagesModule } from './modules/owner-pages/owner-pages.module';
 import { RemindersModule } from './modules/reminders/reminders.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { MediaModule } from './modules/media/media.module';
@@ -48,7 +47,6 @@ import { MediaModule } from './modules/media/media.module';
     RevenueSplitModule,
     PayoutsModule,
     CmsModule,
-    OwnerPagesModule,
     RemindersModule,
     ReportsModule,
     MediaModule,
