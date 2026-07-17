@@ -8,7 +8,7 @@ import {
 } from 'typeorm';
 import { Role, UserStatus } from '../../../common/enums/role.enum';
 import { RefreshToken } from '../../auth/entities/refresh-token.entity';
-import { Owner } from '../../owners/entities/owner.entity';
+
 
 @Entity('users')
 export class User {
@@ -41,9 +41,6 @@ export class User {
 
   @OneToMany(() => RefreshToken, (token) => token.user)
   refreshTokens: RefreshToken[];
-
-  @OneToMany(() => Owner, (owner) => owner.user)
-  owners: Owner[];
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

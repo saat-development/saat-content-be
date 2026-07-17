@@ -5,9 +5,6 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
-import { OwnersModule } from './modules/owners/owners.module';
-import { BranchesModule } from './modules/branches/branches.module';
-import { MachinesModule } from './modules/machines/machines.module';
 import { QrModule } from './modules/qr/qr.module';
 import { UsageModule } from './modules/usage/usage.module';
 import { RevenueModule } from './modules/revenue/revenue.module';
@@ -37,9 +34,6 @@ import { MediaModule } from './modules/media/media.module';
     }),
     AuthModule,
     UsersModule,
-    OwnersModule,
-    BranchesModule,
-    MachinesModule,
     QrModule,
     UsageModule,
     RevenueModule,
