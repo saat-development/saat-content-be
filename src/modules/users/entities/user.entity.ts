@@ -9,7 +9,6 @@ import {
 import { Role, UserStatus } from '../../../common/enums/role.enum';
 import { RefreshToken } from '../../auth/entities/refresh-token.entity';
 
-
 @Entity('users')
 export class User {
   @PrimaryGeneratedColumn('uuid')

@@ -5,18 +5,14 @@ import { Repository } from 'typeorm';
 import { User } from './entities/user.entity';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 
-
 @Injectable()
 export class UsersService {
-
   constructor(
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
   ) {}
 
-
   async getProfile(userId: string) {
-
     const user = await this.userRepository.findOne({
       where: {
         id: userId,
@@ -32,46 +28,29 @@ export class UsersService {
       },
     });
 
-
     if (!user) {
-      throw new NotFoundException(
-        'User not found',
-      );
+      throw new NotFoundException('User not found');
     }
-
 
     return user;
   }
 
-
-
-  async updateProfile(
-    userId: string,
-    dto: UpdateProfileDto,
-  ) {
-
+  async updateProfile(userId: string, dto: UpdateProfileDto) {
     const user = await this.userRepository.findOne({
       where: {
         id: userId,
       },
     });
 
-
     if (!user) {
-      throw new NotFoundException(
-        'User not found',
-      );
+      throw new NotFoundException('User not found');
     }
-
 
     user.fullName = dto.fullName ?? user.fullName;
     user.phone = dto.phone ?? user.phone;
 
-
     await this.userRepository.save(user);
-
 
     return this.getProfile(userId);
   }
-
 }

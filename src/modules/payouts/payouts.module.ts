@@ -4,6 +4,6 @@ import { PayoutsService } from './payouts.service';
 
 @Module({
   controllers: [PayoutsController],
-  providers: [PayoutsService]
+  providers: [PayoutsService],
 })
 export class PayoutsModule {}

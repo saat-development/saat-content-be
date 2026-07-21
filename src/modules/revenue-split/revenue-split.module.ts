@@ -4,6 +4,6 @@ import { RevenueSplitService } from './revenue-split.service';
 
 @Module({
   controllers: [RevenueSplitController],
-  providers: [RevenueSplitService]
+  providers: [RevenueSplitService],
 })
 export class RevenueSplitModule {}

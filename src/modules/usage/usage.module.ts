@@ -4,6 +4,6 @@ import { UsageService } from './usage.service';
 
 @Module({
   controllers: [UsageController],
-  providers: [UsageService]
+  providers: [UsageService],
 })
 export class UsageModule {}

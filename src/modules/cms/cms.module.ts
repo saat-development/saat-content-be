@@ -4,6 +4,6 @@ import { CmsService } from './cms.service';
 
 @Module({
   controllers: [CmsController],
-  providers: [CmsService]
+  providers: [CmsService],
 })
 export class CmsModule {}

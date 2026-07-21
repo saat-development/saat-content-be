@@ -4,6 +4,6 @@ import { OwnerPagesService } from './owner-pages.service';
 
 @Module({
   controllers: [OwnerPagesController],
-  providers: [OwnerPagesService]
+  providers: [OwnerPagesService],
 })
 export class OwnerPagesModule {}
