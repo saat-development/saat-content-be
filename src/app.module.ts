@@ -5,16 +5,15 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
-import { QrModule } from './modules/qr/qr.module';
-import { UsageModule } from './modules/usage/usage.module';
-import { RevenueModule } from './modules/revenue/revenue.module';
-import { InvestorsModule } from './modules/investors/investors.module';
-import { RevenueSplitModule } from './modules/revenue-split/revenue-split.module';
-import { PayoutsModule } from './modules/payouts/payouts.module';
-import { CmsModule } from './modules/cms/cms.module';
-import { RemindersModule } from './modules/reminders/reminders.module';
-import { ReportsModule } from './modules/reports/reports.module';
 import { MediaModule } from './modules/media/media.module';
+import { SiteSettingsModule } from './modules/site-settings/site-settings.module';
+import { SaatmenuSettingsModule } from './modules/saatmenu-settings/saatmenu-settings.module';
+import { SaatmenuIntegrationModule } from './modules/saatmenu-integration/saatmenu-integration.module';
+import { IntegrationMonitoringModule } from './modules/integration-monitoring/integration-monitoring.module';
+import { PublicContentModule } from './modules/public-content/public-content.module';
+import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
+
 
 @Module({
   imports: [
@@ -34,16 +33,14 @@ import { MediaModule } from './modules/media/media.module';
     }),
     AuthModule,
     UsersModule,
-    QrModule,
-    UsageModule,
-    RevenueModule,
-    InvestorsModule,
-    RevenueSplitModule,
-    PayoutsModule,
-    CmsModule,
-    RemindersModule,
-    ReportsModule,
     MediaModule,
+    SiteSettingsModule,
+    SaatmenuSettingsModule,
+    SaatmenuIntegrationModule,
+    IntegrationMonitoringModule,
+    PublicContentModule,
+    AuditLogsModule,
+    AnalyticsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
