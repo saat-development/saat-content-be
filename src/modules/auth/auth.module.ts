@@ -20,18 +20,19 @@ import { RefreshToken } from './entities/refresh-token.entity';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
-        secret:
-          (() => {
-            const jwtSecret = configService.get<string>('JWT_SECRET');
+        secret: (() => {
+          const jwtSecret = configService.get<string>('JWT_SECRET');
 
-            if (!jwtSecret?.trim()) {
-              throw new Error('JWT_SECRET must be set');
-            }
+          if (!jwtSecret?.trim()) {
+            throw new Error('JWT_SECRET must be set');
+          }
 
-            return jwtSecret;
-          })(),
+          return jwtSecret;
+        })(),
         signOptions: {
-          expiresIn: Number(configService.get<string>('JWT_EXPIRES_IN')?.trim() || 3600),
+          expiresIn: Number(
+            configService.get<string>('JWT_EXPIRES_IN')?.trim() || 3600,
+          ),
         },
       }),
     }),

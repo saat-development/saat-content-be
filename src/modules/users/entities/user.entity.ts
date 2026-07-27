@@ -6,7 +6,8 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { Role, UserStatus } from '../../../common/enums/role.enum';
+import { Role } from '../../../common/enums/role.enum';
+import { UserStatus } from '../../../common/enums/user-status.enum';
 import { RefreshToken } from '../../auth/entities/refresh-token.entity';
 
 @Entity('users')
@@ -26,7 +27,7 @@ export class User {
   @Column({ type: 'varchar', nullable: true })
   phone: string | null;
 
-  @Column({ type: 'enum', enum: Role, default: Role.OWNER })
+  @Column({ type: 'enum', enum: Role, default: Role.ADMIN })
   role: Role;
 
   @Column({ type: 'enum', enum: UserStatus, default: UserStatus.ACTIVE })

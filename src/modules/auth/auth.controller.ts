@@ -39,13 +39,7 @@ export class AuthController {
 
   @Post('change-password')
   @UseGuards(JwtAuthGuard)
-  changePassword(
-    @Req() req: AuthRequest,
-    @Body() dto: ChangePasswordDto,
-  ) {
-    return this.authService.changePassword(
-      req.user.id,
-      dto,
-    );
+  changePassword(@Req() req: AuthRequest, @Body() dto: ChangePasswordDto) {
+    return this.authService.changePassword(req.user.id, dto);
   }
 }

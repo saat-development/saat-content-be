@@ -14,7 +14,6 @@ import { PublicContentModule } from './modules/public-content/public-content.mod
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 
-
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
