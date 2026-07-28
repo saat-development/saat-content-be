@@ -13,6 +13,7 @@ import { IntegrationMonitoringModule } from './modules/integration-monitoring/in
 import { PublicContentModule } from './modules/public-content/public-content.module';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { CmsModule } from './modules/cms-sections/cms-sections.module';
 
 @Module({
   imports: [
@@ -27,11 +28,13 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_DATABASE', 'app'),
         autoLoadEntities: true,
-        synchronize: config.get<string>('DB_SYNCHRONIZE', 'false') === 'true',
+        synchronize: false,
+
       }),
     }),
     AuthModule,
     UsersModule,
+    CmsModule,
     MediaModule,
     SiteSettingsModule,
     SaatmenuSettingsModule,
@@ -40,6 +43,7 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
     PublicContentModule,
     AuditLogsModule,
     AnalyticsModule,
+    
   ],
   controllers: [AppController],
   providers: [AppService],
