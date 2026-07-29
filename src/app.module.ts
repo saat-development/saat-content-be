@@ -14,7 +14,7 @@ import { PublicContentModule } from './modules/public-content/public-content.mod
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { CmsModule } from './modules/cms-sections/cms-sections.module';
-
+import { PublicMediaModule } from './modules/public-media/public-media.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -43,7 +43,7 @@ import { CmsModule } from './modules/cms-sections/cms-sections.module';
     PublicContentModule,
     AuditLogsModule,
     AnalyticsModule,
-    
+    PublicMediaModule,
   ],
   controllers: [AppController],
   providers: [AppService],
