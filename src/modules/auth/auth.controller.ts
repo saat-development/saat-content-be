@@ -1,6 +1,6 @@
 import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
-
+import { ApiBearerAuth } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
@@ -37,6 +37,7 @@ export class AuthController {
     return this.authService.logout(dto.refreshToken);
   }
 
+  @ApiBearerAuth('access-token')
   @Post('change-password')
   @UseGuards(JwtAuthGuard)
   changePassword(@Req() req: AuthRequest, @Body() dto: ChangePasswordDto) {
