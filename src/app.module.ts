@@ -15,6 +15,8 @@ import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { CmsModule } from './modules/cms-sections/cms-sections.module';
 import { PublicMediaModule } from './modules/public-media/public-media.module';
+import { PublicSiteSettingsModule } from './modules/public-site-settings/public-site-settings.module';
+
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -44,6 +46,7 @@ import { PublicMediaModule } from './modules/public-media/public-media.module';
     AuditLogsModule,
     AnalyticsModule,
     PublicMediaModule,
+    PublicSiteSettingsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
