@@ -16,7 +16,7 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { CmsModule } from './modules/cms-sections/cms-sections.module';
 import { PublicMediaModule } from './modules/public-media/public-media.module';
 import { PublicSiteSettingsModule } from './modules/public-site-settings/public-site-settings.module';
-
+import { PublicSeoModule } from './modules/public-seo/public-seo.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -47,6 +47,7 @@ import { PublicSiteSettingsModule } from './modules/public-site-settings/public-
     AnalyticsModule,
     PublicMediaModule,
     PublicSiteSettingsModule,
+    PublicSeoModule,
   ],
   controllers: [AppController],
   providers: [AppService],
