@@ -1,13 +1,26 @@
 import { Module } from '@nestjs/common';
-import { SaatmenuIntegrationController } from './saatmenu-integration.controller';
 import { SaatmenuIntegrationService } from './saatmenu-integration.service';
-import { SaatmenuSettingsModule } from '../saatmenu-settings/saatmenu-settings.module';
-import { IntegrationMonitoringModule } from '../integration-monitoring/integration-monitoring.module';
+import { SaatmenuIntegrationController } from './saatmenu-integration.controller';
+import { ProductService } from './services/product.service';
+import { CheckoutService } from './services/checkout.service';
+import { MapperService } from './services/mapper.service';
+import { MerchantResolverService } from './services/merchant-resolver.service';
+import { SaatmenuClientService } from './services/saatmenu-client.service';
+import { PaymentCallbackService } from './services/payment-callback.service';
+import { WebhookHandlerService } from './services/webhook-handler.service';
 
 @Module({
-  imports: [SaatmenuSettingsModule, IntegrationMonitoringModule],
   controllers: [SaatmenuIntegrationController],
-  providers: [SaatmenuIntegrationService],
+  providers: [
+    SaatmenuIntegrationService,
+    ProductService,
+    CheckoutService,
+    MapperService,
+    MerchantResolverService,
+    SaatmenuClientService,
+    PaymentCallbackService,
+    WebhookHandlerService,
+  ],
   exports: [SaatmenuIntegrationService],
 })
 export class SaatmenuIntegrationModule {}

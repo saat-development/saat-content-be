@@ -1,4 +1,56 @@
-import { Controller } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Param,
+  Query,
+  Headers,
+} from '@nestjs/common';
+import { SaatmenuIntegrationService } from './saatmenu-integration.service';
+import { CheckoutRequestDto } from './dto/checkout-request.dto';
+import { PaymentCallbackDto } from './dto/payment-callback.dto';
+import { ProductDetailQueryDto } from './dto/product-detail-query.dto';
+import { ProductListQueryDto } from './dto/product-list-query.dto';
+import { WebhookPayloadDto } from './dto/webhook-payload.dto';
 
 @Controller('saatmenu-integration')
-export class SaatmenuIntegrationController {}
+export class SaatmenuIntegrationController {
+  constructor(
+    private readonly saatmenuIntegrationService: SaatmenuIntegrationService,
+  ) {}
+
+  @Get('products')
+  getProducts(@Query() query: ProductListQueryDto) {
+    return this.saatmenuIntegrationService.getProducts(query);
+  }
+
+  @Get('products/:id')
+  getProductDetail(
+    @Query() query: ProductDetailQueryDto,
+    @Param('id') productId: string,
+  ) {
+    return this.saatmenuIntegrationService.getProductDetail(
+      query.project,
+      productId,
+    );
+  }
+
+  @Post('checkout')
+  checkout(@Body() requestDto: CheckoutRequestDto) {
+    return this.saatmenuIntegrationService.checkout(requestDto);
+  }
+
+  @Get('payment-callback')
+  paymentCallback(@Query() callbackDto: PaymentCallbackDto) {
+    return this.saatmenuIntegrationService.paymentCallback(callbackDto);
+  }
+
+  @Post('webhook')
+  webhookHandler(
+    @Headers('x-webhook-signature') signature: string,
+    @Body() payload: WebhookPayloadDto,
+  ) {
+    return this.saatmenuIntegrationService.webhookHandler(payload, signature);
+  }
+}
