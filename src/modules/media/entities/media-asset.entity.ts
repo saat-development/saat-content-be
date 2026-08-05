@@ -16,18 +16,9 @@ import { User } from '../../users/entities/user.entity';
 
 @Entity('media_assets')
 @Unique('UQ_media_assets_storage_key', ['storageKey'])
-@Check(
-  'CHK_media_assets_file_size_non_negative',
-  '"file_size_bytes" >= 0',
-)
-@Check(
-  'CHK_media_assets_width_null_or_positive',
-  '"width" IS NULL OR "width" > 0',
-)
-@Check(
-  'CHK_media_assets_height_null_or_positive',
-  '"height" IS NULL OR "height" > 0',
-)
+@Check('CHK_media_assets_file_size_non_negative', '"file_size_bytes" >= 0')
+@Check('CHK_media_assets_width_null_or_positive', '"width" IS NULL OR "width" > 0')
+@Check('CHK_media_assets_height_null_or_positive', '"height" IS NULL OR "height" > 0')
 export class MediaAsset {
   @PrimaryGeneratedColumn('uuid')
   id: string;

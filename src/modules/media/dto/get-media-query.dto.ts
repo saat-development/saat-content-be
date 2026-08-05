@@ -1,0 +1,51 @@
+import { Transform, Type } from 'class-transformer';
+import {
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import { MediaProject } from '../../../common/enums/media-project.enum';
+import { MediaType } from '../../../common/enums/media-type.enum';
+
+function trimOptionalSearch({ value }: { value: unknown }): unknown {
+  if (typeof value !== 'string') {
+    return value;
+  }
+
+  const trimmedValue = value.trim();
+
+  return trimmedValue || undefined;
+}
+
+export class GetMediaQueryDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page: number = 1;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit: number = 20;
+
+  @IsOptional()
+  @IsEnum(MediaProject)
+  project?: MediaProject;
+
+  @IsOptional()
+  @IsEnum(MediaType)
+  mediaType?: MediaType;
+
+  @IsOptional()
+  @Transform(trimOptionalSearch)
+  @IsString()
+  @MaxLength(255)
+  search?: string;
+}
