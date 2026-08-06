@@ -1,5 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ProjectCode } from '../../../common/enums/project-code.enum';
+import { IntegrationResult } from '../../../common/enums/integration-result.enum';
+import { ConnectionStatus } from '../../../common/enums/connection-status.enum';
 import {
   SaatMenuProduct,
   SaatMenuCheckoutRequest,
@@ -8,9 +10,14 @@ import {
   SaatMenuWebhookEvent,
   MerchantConfig,
 } from '../interfaces/saatmenu.interfaces';
+import { IntegrationMonitoringService } from '../../integration-monitoring/integration-monitoring.service';
 
 @Injectable()
 export class SaatmenuClientService {
+  constructor(
+    private readonly integrationMonitoringService: IntegrationMonitoringService,
+  ) {}
+
   private readonly logger = new Logger(SaatmenuClientService.name);
 
   private readonly mockCatalogs: Record<ProjectCode, SaatMenuProduct[]> = {
@@ -52,13 +59,25 @@ export class SaatmenuClientService {
     ],
   };
 
+  private async writeLog(
+    data: Parameters<IntegrationMonitoringService['createLog']>[0],
+  ): Promise<void> {
+    try {
+      await this.integrationMonitoringService.createLog(data);
+    } catch (error) {
+      this.logger.error('Failed to write integration log', error);
+    }
+  }
+
   private getCatalog(config: MerchantConfig): SaatMenuProduct[] {
     const catalog = this.mockCatalogs[config.project];
+
     if (!catalog) {
       throw new NotFoundException(
         `No catalog found for project: ${config.project}`,
       );
     }
+
     return catalog;
   }
 
@@ -66,68 +85,158 @@ export class SaatmenuClientService {
     config: MerchantConfig,
     filters?: { search?: string; category?: string },
   ): Promise<SaatMenuProduct[]> {
-    this.logger.log(`Fetching products for merchant: ${config.merchantId}`);
-    let products = [...this.getCatalog(config)];
+    const startTime = Date.now();
 
-    if (filters?.category) {
-      products = products.filter(
-        (product) => product.category === filters.category,
-      );
+    try {
+      this.logger.log(`Fetching products for merchant: ${config.merchantId}`);
+      let products = [...this.getCatalog(config)];
+
+      if (filters?.category) {
+        products = products.filter(
+          (product) => product.category === filters.category,
+        );
+      }
+
+      if (filters?.search) {
+        const search = filters.search.toLowerCase();
+
+        products = products.filter(
+          (product) =>
+            product.name.toLowerCase().includes(search) ||
+            (product.description ?? '').toLowerCase().includes(search),
+        );
+      }
+
+      await this.writeLog({
+        project: config.project,
+        operation: 'GET_PRODUCTS',
+        result: IntegrationResult.SUCCESS,
+        connectionStatus: ConnectionStatus.CONNECTED,
+        httpStatus: 200,
+        responseTimeMs: Date.now() - startTime,
+        message: 'Products retrieved successfully',
+      });
+
+      return products;
+    } catch (error) {
+      await this.writeLog({
+        project: config.project,
+        operation: 'GET_PRODUCTS',
+        result: IntegrationResult.FAILURE,
+        connectionStatus: ConnectionStatus.CONNECTED,
+        httpStatus: error instanceof NotFoundException ? 404 : 500,
+        responseTimeMs: Date.now() - startTime,
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+
+      throw error;
     }
-
-    if (filters?.search) {
-      const searchTerm = filters.search.toLowerCase();
-      products = products.filter(
-        (product) =>
-          product.name.toLowerCase().includes(searchTerm) ||
-          (product.description ?? '').toLowerCase().includes(searchTerm),
-      );
-    }
-
-    return Promise.resolve(products);
   }
 
   async getProductDetails(
     config: MerchantConfig,
     productId: string,
   ): Promise<SaatMenuProduct> {
-    this.logger.log(
-      `Getting details for product ${productId} for merchant: ${config.merchantId}`,
-    );
-    const product = this.getCatalog(config).find(
-      (item) => item.id === productId,
-    );
-    if (!product) {
-      throw new NotFoundException(
-        `Product ${productId} not found for merchant: ${config.merchantId}`,
+    const startTime = Date.now();
+
+    try {
+      this.logger.log(
+        `Getting details for product ${productId} for merchant: ${config.merchantId}`,
       );
+
+      const product = this.getCatalog(config).find(
+        (item) => item.id === productId,
+      );
+
+      if (!product) {
+        throw new NotFoundException(
+          `Product ${productId} not found for merchant: ${config.merchantId}`,
+        );
+      }
+
+      await this.writeLog({
+        project: config.project,
+        operation: 'GET_PRODUCT_DETAIL',
+        result: IntegrationResult.SUCCESS,
+        connectionStatus: ConnectionStatus.CONNECTED,
+        httpStatus: 200,
+        responseTimeMs: Date.now() - startTime,
+        message: `Retrieved product ${productId}`,
+      });
+
+      return product;
+    } catch (error) {
+      await this.writeLog({
+        project: config.project,
+        operation: 'GET_PRODUCT_DETAIL',
+        result: IntegrationResult.FAILURE,
+        connectionStatus: ConnectionStatus.CONNECTED,
+        httpStatus: error instanceof NotFoundException ? 404 : 500,
+        responseTimeMs: Date.now() - startTime,
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+
+      throw error;
     }
-    return Promise.resolve(product);
   }
 
   async checkout(
     config: MerchantConfig,
     request: SaatMenuCheckoutRequest,
   ): Promise<SaatMenuCheckoutResponse> {
-    this.logger.log(
-      `Initiating checkout for product ${request.productId} for merchant: ${config.merchantId}`,
-    );
-    const product = this.getCatalog(config).find(
-      (item) => item.id === request.productId,
-    );
-    if (!product) {
-      throw new NotFoundException(
-        `Product ${request.productId} not found for merchant: ${config.merchantId}`,
+    const startTime = Date.now();
+
+    try {
+      this.logger.log(
+        `Initiating checkout for product ${request.productId} for merchant: ${config.merchantId}`,
       );
+
+      const product = this.getCatalog(config).find(
+        (item) => item.id === request.productId,
+      );
+
+      if (!product) {
+        throw new NotFoundException(
+          `Product ${request.productId} not found for merchant: ${config.merchantId}`,
+        );
+      }
+
+      const response: SaatMenuCheckoutResponse = {
+        checkoutUrl: `https://saatmenu.com/checkout/${request.productId}`,
+        sessionId: 'MOCK_SESSION_001',
+        status: 'PENDING',
+      };
+
+      await this.writeLog({
+        project: config.project,
+        operation: 'CHECKOUT',
+        result: IntegrationResult.SUCCESS,
+        connectionStatus: ConnectionStatus.CONNECTED,
+        httpStatus: 200,
+        responseTimeMs: Date.now() - startTime,
+        message: 'Checkout session created',
+      });
+
+      return response;
+    } catch (error) {
+      await this.writeLog({
+        project: config.project,
+        operation: 'CHECKOUT',
+        result: IntegrationResult.FAILURE,
+        connectionStatus:
+          error instanceof NotFoundException
+            ? ConnectionStatus.CONNECTED
+            : ConnectionStatus.DISCONNECTED,
+        httpStatus: error instanceof NotFoundException ? 404 : 500,
+        responseTimeMs: Date.now() - startTime,
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+
+      throw error;
     }
-    return Promise.resolve({
-      checkoutUrl: `https://saatmenu.com/checkout/${request.productId}`,
-      sessionId: 'MOCK_SESSION_001',
-      status: 'PENDING',
-    });
   }
 
-  paymentResult(
+  async paymentResult(
     config: MerchantConfig,
     data: unknown,
   ): Promise<SaatMenuPaymentResult> {
@@ -135,22 +244,42 @@ export class SaatmenuClientService {
       `Processing payment result for merchant: ${config.merchantId}`,
       data,
     );
-    return Promise.resolve({
+
+    await this.writeLog({
+      project: config.project,
+      operation: 'PAYMENT_RESULT',
+      result: IntegrationResult.SUCCESS,
+      connectionStatus: ConnectionStatus.CONNECTED,
+      httpStatus: 200,
+      message: 'Payment result received',
+    });
+
+    return {
       status: 'SUCCESS',
       transactionId: 'MOCK_TRANSACTION_001',
       message: 'Payment processed successfully.',
-    });
+    };
   }
 
-  webhook(
+  async webhook(
     config: MerchantConfig,
     payload: SaatMenuWebhookEvent,
   ): Promise<{ success: boolean; received: boolean; event: string }> {
     this.logger.log(`Processing webhook for merchant: ${config.merchantId}`);
-    return Promise.resolve({
+
+    await this.writeLog({
+      project: config.project,
+      operation: 'WEBHOOK',
+      result: IntegrationResult.SUCCESS,
+      connectionStatus: ConnectionStatus.CONNECTED,
+      httpStatus: 200,
+      message: `Webhook event: ${payload.event}`,
+    });
+
+    return {
       success: true,
       received: true,
       event: payload.event,
-    });
+    };
   }
 }

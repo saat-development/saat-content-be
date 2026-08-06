@@ -8,8 +8,10 @@ import { MerchantResolverService } from './services/merchant-resolver.service';
 import { SaatmenuClientService } from './services/saatmenu-client.service';
 import { PaymentCallbackService } from './services/payment-callback.service';
 import { WebhookHandlerService } from './services/webhook-handler.service';
+import { IntegrationMonitoringModule } from '../integration-monitoring/integration-monitoring.module';
 
 @Module({
+  imports: [IntegrationMonitoringModule],
   controllers: [SaatmenuIntegrationController],
   providers: [
     SaatmenuIntegrationService,

@@ -22,10 +22,12 @@ export class ProductService {
         category: query.category,
       },
     );
+
     const page = query.page || 1;
     const limit = query.limit || products.length;
     const startIndex = (page - 1) * limit;
     const paginatedProducts = products.slice(startIndex, startIndex + limit);
+
     return {
       data: paginatedProducts.map((product) =>
         this.mapperService.mapProductSummary(product),
@@ -41,6 +43,7 @@ export class ProductService {
       merchantConfig,
       productId,
     );
+
     return this.mapperService.mapProductDetail(product);
   }
 }
