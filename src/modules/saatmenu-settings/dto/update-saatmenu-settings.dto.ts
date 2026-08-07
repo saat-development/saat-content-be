@@ -1,0 +1,72 @@
+import { Transform, type TransformFnParams } from 'class-transformer';
+import {
+  IsBoolean,
+  IsNotEmpty,
+  IsString,
+  IsUrl,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
+
+function trimText({ value }: TransformFnParams): unknown {
+  return typeof value === 'string' ? value.trim() : value;
+}
+
+function trimNullableText({ value }: TransformFnParams): unknown {
+  if (typeof value !== 'string') {
+    return value;
+  }
+
+  const trimmedValue = value.trim();
+  return trimmedValue === '' ? null : trimmedValue;
+}
+
+export class UpdateSaatMenuSettingsDto {
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(trimText)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  merchantId?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(trimText)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(4096)
+  apiKey?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(trimText)
+  @IsUrl({
+    protocols: ['http', 'https'],
+    require_protocol: true,
+    require_tld: false,
+  })
+  @MaxLength(1000)
+  apiBaseUrl?: string;
+
+  @ValidateIf((_, value) => value !== undefined && value !== null)
+  @Transform(trimNullableText)
+  @IsUrl({
+    protocols: ['http', 'https'],
+    require_protocol: true,
+    require_tld: false,
+  })
+  @MaxLength(1000)
+  webhookUrl?: string | null;
+
+  @ValidateIf((_, value) => value !== undefined && value !== null)
+  @Transform(trimNullableText)
+  @IsUrl({
+    protocols: ['http', 'https'],
+    require_protocol: true,
+    require_tld: false,
+  })
+  @MaxLength(1000)
+  checkoutReturnUrl?: string | null;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  isEnabled?: boolean;
+}
