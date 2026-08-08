@@ -42,8 +42,9 @@ export class MapperService {
   mapPaymentResult(result: SaatMenuPaymentResult): PaymentResultDto {
     return {
       status: result.status,
-      transactionId: result.transactionId,
-      message: result.message,
+      message: result.message ?? '',
+      referenceId: result.referenceId ?? '',
+      transactionId: result.transactionId ?? '',
     };
   }
 }

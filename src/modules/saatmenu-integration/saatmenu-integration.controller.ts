@@ -41,8 +41,8 @@ export class SaatmenuIntegrationController {
     return this.saatmenuIntegrationService.checkout(requestDto);
   }
 
-  @Get('payment-callback')
-  paymentCallback(@Query() callbackDto: PaymentCallbackDto) {
+  @Post('payment-result')
+  paymentResult(@Body() callbackDto: PaymentCallbackDto) {
     return this.saatmenuIntegrationService.paymentCallback(callbackDto);
   }
 

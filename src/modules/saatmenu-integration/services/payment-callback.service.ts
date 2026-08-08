@@ -21,7 +21,7 @@ export class PaymentCallbackService {
     );
     const paymentResult = await this.saatmenuClientService.paymentResult(
       merchantConfig,
-      callbackDto.data,
+      callbackDto.data ?? {},
     );
     return this.mapperService.mapPaymentResult(paymentResult);
   }

@@ -44,8 +44,9 @@ export interface SaatMenuCheckoutResponse {
 
 export interface SaatMenuPaymentResult {
   status: string;
-  transactionId?: string;
   message?: string;
+  referenceId?: string;
+  transactionId?: string;
 }
 
 export interface SaatMenuWebhookEvent {

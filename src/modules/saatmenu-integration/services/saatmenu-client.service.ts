@@ -238,12 +238,11 @@ export class SaatmenuClientService {
 
   async paymentResult(
     config: MerchantConfig,
-    data: unknown,
+    data: Record<string, unknown>,
   ): Promise<SaatMenuPaymentResult> {
-    this.logger.log(
-      `Processing payment result for merchant: ${config.merchantId}`,
-      data,
-    );
+    if (!data || Object.keys(data).length === 0) {
+      this.logger.log('No payment data provided');
+    }
 
     await this.writeLog({
       project: config.project,
@@ -256,6 +255,7 @@ export class SaatmenuClientService {
 
     return {
       status: 'SUCCESS',
+      referenceId: 'MOCK_REFERENCE_001',
       transactionId: 'MOCK_TRANSACTION_001',
       message: 'Payment processed successfully.',
     };
