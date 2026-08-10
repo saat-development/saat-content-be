@@ -14,7 +14,7 @@ export class CheckoutService {
   ) {}
 
   async checkout(requestDto: CheckoutRequestDto) {
-    const merchantResolver = this.merchantResolverService.resolve(
+    const merchantResolver = await this.merchantResolverService.resolve(
       requestDto.project,
     );
     const checkoutRequest: SaatMenuCheckoutRequest = {

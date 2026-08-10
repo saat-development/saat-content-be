@@ -1,69 +1,82 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  ServiceUnavailableException,
+  NotFoundException,
+} from '@nestjs/common';
 import { ProjectCode } from '../../../common/enums/project-code.enum';
 import { MerchantConfig } from '../interfaces/saatmenu.interfaces';
+import {
+  SaatmenuSettingsService,
+  InternalSaatMenuConfiguration,
+} from '../../saatmenu-settings/saatmenu-settings.service';
+import { IntegrationMonitoringService } from '../../integration-monitoring/integration-monitoring.service';
+import { ConnectionStatus } from '../../../common/enums/connection-status.enum';
+import { IntegrationResult } from '../../../common/enums/integration-result.enum';
 
 @Injectable()
 export class MerchantResolverService {
-  private readonly logger = new Logger(MerchantResolverService.name);
+  constructor(
+    private readonly saatmenuSettingsService: SaatmenuSettingsService,
+    private readonly integrationMonitoringService: IntegrationMonitoringService,
+  ) {}
 
-  resolve(project: ProjectCode | string | undefined): MerchantConfig {
-    const normalizedProject = this.normalizeProject(project);
+  async resolve(project: ProjectCode): Promise<MerchantConfig> {
+    let settings: InternalSaatMenuConfiguration;
 
-    switch (normalizedProject) {
-      case ProjectCode.WATER:
-        return {
-          project: ProjectCode.WATER,
-          merchantId: 'SAAT_WATER_MERCHANT_ID',
-          apiKey: 'SAAT_WATER_API_KEY',
-          baseUrl: 'SAAT_WATER_BASE_URL',
-          webhookUrl: 'SAAT_WATER_WEBHOOK_URL',
-          returnUrl: 'SAAT_WATER_RETURN_URL',
-        };
-      case ProjectCode.WASH:
-        return {
-          project: ProjectCode.WASH,
-          merchantId: 'SAAT_WASH_MERCHANT_ID',
-          apiKey: 'SAAT_WASH_API_KEY',
-          baseUrl: 'SAAT_WASH_BASE_URL',
-          webhookUrl: 'SAAT_WASH_WEBHOOK_URL',
-          returnUrl: 'SAAT_WASH_RETURN_URL',
-        };
-      default:
-        return this.getDefaultConfig();
-    }
-  }
+    try {
+      settings =
+        await this.saatmenuSettingsService.getInternalConfiguration(project);
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        try {
+          await this.integrationMonitoringService.createLog({
+            project,
+            operation: 'MERCHANT_RESOLVE',
+            result: IntegrationResult.FAILURE,
+            connectionStatus: ConnectionStatus.NOT_CONFIGURED,
+            httpStatus: 503,
+          });
+        } catch {
+          // Monitoring failure must not replace the intended response.
+        }
 
-  private normalizeProject(
-    project: ProjectCode | string | undefined,
-  ): ProjectCode {
-    if (!project) {
-      return ProjectCode.WATER;
-    }
+        throw new ServiceUnavailableException({
+          statusCode: 503,
+          message: `SaatMenu integration is not configured for ${project}`,
+          code: 'SAATMENU_INTEGRATION_NOT_CONFIGURED',
+        });
+      }
 
-    const normalizedValue = String(project).trim().toUpperCase();
-
-    if (normalizedValue.includes('WATER')) {
-      return ProjectCode.WATER;
+      throw error;
     }
 
-    if (normalizedValue.includes('WASH')) {
-      return ProjectCode.WASH;
+    if (!settings.isEnabled) {
+      try {
+        await this.integrationMonitoringService.createLog({
+          project,
+          operation: 'MERCHANT_RESOLVE',
+          result: IntegrationResult.FAILURE,
+          connectionStatus: ConnectionStatus.DISCONNECTED,
+          httpStatus: 503,
+        });
+      } catch {
+        // Monitoring failure must not replace the disabled response
+      }
+
+      throw new ServiceUnavailableException({
+        statusCode: 503,
+        message: `SaatMenu integration is disabled for ${project}`,
+        code: 'SAATMENU_INTEGRATION_DISABLED',
+      });
     }
 
-    return ProjectCode.WATER;
-  }
-
-  private getDefaultConfig(): MerchantConfig {
-    this.logger.warn(
-      'No valid project provided; defaulting to WATER merchant config.',
-    );
     return {
-      project: ProjectCode.WATER,
-      merchantId: 'SAAT_WATER_MERCHANT_ID',
-      apiKey: 'SAAT_WATER_API_KEY',
-      baseUrl: 'SAAT_WATER_BASE_URL',
-      webhookUrl: 'SAAT_WATER_WEBHOOK_URL',
-      returnUrl: 'SAAT_WATER_RETURN_URL',
+      project: settings.project,
+      merchantId: settings.merchantId,
+      apiKey: settings.apiKey,
+      baseUrl: settings.apiBaseUrl,
+      webhookUrl: settings.webhookUrl ?? undefined,
+      returnUrl: settings.checkoutReturnUrl ?? undefined,
     };
   }
 }

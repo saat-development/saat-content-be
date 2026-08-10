@@ -14,7 +14,9 @@ export class ProductService {
   ) {}
 
   async getProducts(query: ProductListQueryDto) {
-    const merchantConfig = this.merchantResolverService.resolve(query.project);
+    const merchantConfig = await this.merchantResolverService.resolve(
+      query.project,
+    );
     const products = await this.saatmenuClientService.getProducts(
       merchantConfig,
       {
@@ -38,7 +40,7 @@ export class ProductService {
   }
 
   async getProductDetail(project: ProjectCode, productId: string) {
-    const merchantConfig = this.merchantResolverService.resolve(project);
+    const merchantConfig = await this.merchantResolverService.resolve(project);
     const product = await this.saatmenuClientService.getProductDetails(
       merchantConfig,
       productId,

@@ -16,7 +16,7 @@ export class PaymentCallbackService {
   async handlePaymentCallback(
     callbackDto: PaymentCallbackDto,
   ): Promise<PaymentResultDto> {
-    const merchantConfig = this.merchantResolverService.resolve(
+    const merchantConfig = await this.merchantResolverService.resolve(
       callbackDto.project,
     );
     const paymentResult = await this.saatmenuClientService.paymentResult(

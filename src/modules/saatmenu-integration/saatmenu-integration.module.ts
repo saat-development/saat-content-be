@@ -9,9 +9,10 @@ import { SaatmenuClientService } from './services/saatmenu-client.service';
 import { PaymentCallbackService } from './services/payment-callback.service';
 import { WebhookHandlerService } from './services/webhook-handler.service';
 import { IntegrationMonitoringModule } from '../integration-monitoring/integration-monitoring.module';
+import { SaatmenuSettingsModule } from '../saatmenu-settings/saatmenu-settings.module';
 
 @Module({
-  imports: [IntegrationMonitoringModule],
+  imports: [IntegrationMonitoringModule, SaatmenuSettingsModule],
   controllers: [SaatmenuIntegrationController],
   providers: [
     SaatmenuIntegrationService,

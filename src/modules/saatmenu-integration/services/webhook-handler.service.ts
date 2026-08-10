@@ -32,7 +32,7 @@ export class WebhookHandlerService {
     if (!this.testMode) {
       this.validateSignature(signature);
     }
-    const merchantConfig = this.merchantResolverService.resolve(
+    const merchantConfig = await this.merchantResolverService.resolve(
       payload.project,
     );
     const webhookResponse = await this.saatmenuClientService.webhook(
