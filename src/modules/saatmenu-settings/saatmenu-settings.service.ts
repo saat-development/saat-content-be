@@ -7,7 +7,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { ConnectionStatus } from '../../common/enums/connection-status.enum';
 import { ProjectCode } from '../../common/enums/project-code.enum';
-import { AuditLog } from '../audit-logs/entities/audit-log.entity';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { SaatMenuSettingsResponseDto } from './dto/saatmenu-settings-response.dto';
 import { UpdateSaatMenuSettingsDto } from './dto/update-saatmenu-settings.dto';
 import { SaatMenuSetting } from './entities/saatmenu-setting.entity';
@@ -30,6 +30,7 @@ export class SaatmenuSettingsService {
     private readonly saatmenuSettingRepository: Repository<SaatMenuSetting>,
     private readonly dataSource: DataSource,
     private readonly encryptionService: SaatMenuEncryptionService,
+    private readonly auditLogsService: AuditLogsService,
   ) {}
 
   async findOne(project: ProjectCode): Promise<SaatMenuSettingsResponseDto> {
@@ -69,7 +70,6 @@ export class SaatmenuSettingsService {
       );
 
       const settingRepository = manager.getRepository(SaatMenuSetting);
-      const auditLogRepository = manager.getRepository(AuditLog);
 
       let setting = await settingRepository.findOne({
         where: { project },
@@ -111,8 +111,8 @@ export class SaatmenuSettingsService {
         .filter(([, value]) => value !== undefined)
         .map(([field]) => field);
 
-      await auditLogRepository.save(
-        auditLogRepository.create({
+      await this.auditLogsService.record(
+        {
           actorUserId: userId,
           project,
           action: isCreating
@@ -125,9 +125,8 @@ export class SaatmenuSettingsService {
             changedFields,
             apiKeyChanged: dto.apiKey !== undefined,
           },
-          ipAddress: null,
-          userAgent: null,
-        }),
+        },
+        manager,
       );
 
       return this.toSafeResponse(savedSetting);

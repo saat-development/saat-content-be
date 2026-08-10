@@ -6,6 +6,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
 import { LanguageCode } from '../../common/enums/language-code.enum';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { UpsertCmsTranslationDto } from './dto/upsert-cms-translation.dto';
 import { CmsSectionTranslation } from './entities/cms-section-translation.entity';
 import { CmsSection } from './entities/cms-section.entity';
@@ -22,6 +23,8 @@ export class CmsTranslationsService {
 
     @InjectRepository(CmsSection)
     private readonly sectionRepository: Repository<CmsSection>,
+
+    private readonly auditLogsService: AuditLogsService,
   ) {}
 
   async findAll(sectionId: string) {
@@ -90,6 +93,8 @@ export class CmsTranslationsService {
             },
           });
 
+          const isCreating = !translation;
+
           if (!translation) {
             translation = translationRepository.create({
               sectionId,
@@ -133,6 +138,24 @@ export class CmsTranslationsService {
           await sectionRepository.update(
             { id: sectionId },
             { updatedBy: userId },
+          );
+
+          await this.auditLogsService.record(
+            {
+              actorUserId: userId,
+              project: section.project,
+              action: isCreating
+                ? 'SECTION_TRANSLATION_CREATED'
+                : 'SECTION_TRANSLATION_UPDATED',
+              entityType: 'CMS_SECTION',
+              entityId: sectionId,
+              description: `${language} translation ${isCreating ? 'created' : 'updated'}`,
+              metadata: {
+                language,
+                changedFields: this.getChangedFields(dto),
+              },
+            },
+            manager,
           );
 
           return savedTranslation;
@@ -189,6 +212,21 @@ export class CmsTranslationsService {
       await translationRepository.remove(translation);
 
       await sectionRepository.update({ id: sectionId }, { updatedBy: userId });
+
+      await this.auditLogsService.record(
+        {
+          actorUserId: userId,
+          project: section.project,
+          action: 'SECTION_TRANSLATION_DELETED',
+          entityType: 'CMS_SECTION',
+          entityId: sectionId,
+          description: `${language} translation deleted`,
+          metadata: {
+            language,
+          },
+        },
+        manager,
+      );
     });
   }
 
@@ -202,6 +240,12 @@ export class CmsTranslationsService {
     if (!exists) {
       throw new NotFoundException('CMS section not found');
     }
+  }
+
+  private getChangedFields(dto: object): string[] {
+    return Object.entries(dto)
+      .filter(([, value]) => value !== undefined)
+      .map(([field]) => field);
   }
 
   private isUniqueConstraintError(error: unknown): boolean {

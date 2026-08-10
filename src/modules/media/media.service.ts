@@ -13,6 +13,7 @@ import { EntityManager, Repository } from 'typeorm';
 import { LanguageCode } from '../../common/enums/language-code.enum';
 import { MediaProject } from '../../common/enums/media-project.enum';
 import { ProjectCode } from '../../common/enums/project-code.enum';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { CmsSection } from '../cms-sections/entities/cms-section.entity';
 import { SeoSetting } from '../site-settings/entities/seo-setting.entity';
 import { SiteSetting } from '../site-settings/entities/site-setting.entity';
@@ -77,6 +78,7 @@ export class MediaService {
     private readonly seoSettingRepository: Repository<SeoSetting>,
 
     private readonly mediaStorageService: MediaStorageService,
+    private readonly auditLogsService: AuditLogsService,
   ) {}
 
   async upload(
@@ -111,7 +113,28 @@ export class MediaService {
     });
 
     try {
-      return await this.mediaRepository.save(media);
+      return await this.mediaRepository.manager.transaction(async (manager) => {
+        const mediaRepository = manager.getRepository(MediaAsset);
+        const savedMedia = await mediaRepository.save(media);
+
+        await this.auditLogsService.record(
+          {
+            actorUserId: userId,
+            project: this.toAuditProject(savedMedia.project),
+            action: 'MEDIA_UPLOADED',
+            entityType: 'MEDIA_ASSET',
+            entityId: savedMedia.id,
+            description: `${savedMedia.originalFilename} uploaded`,
+            metadata: {
+              mediaType: savedMedia.mediaType,
+              project: savedMedia.project,
+            },
+          },
+          manager,
+        );
+
+        return savedMedia;
+      });
     } catch (error: unknown) {
       try {
         await this.mediaStorageService.delete(storedFile.storageKey);
@@ -178,7 +201,11 @@ export class MediaService {
     };
   }
 
-  async update(id: string, dto: UpdateMediaDto) {
+  async update(
+    id: string,
+    dto: UpdateMediaDto,
+    userId: string,
+  ) {
     if (
       dto.project === undefined &&
       dto.altText === undefined &&
@@ -187,83 +214,118 @@ export class MediaService {
       throw new BadRequestException('At least one media field is required');
     }
 
-    const result = await this.mediaRepository.update(
-      { id },
-      {
-        ...(dto.project !== undefined ? { project: dto.project } : {}),
+    await this.mediaRepository.manager.transaction(async (manager) => {
+      const mediaRepository = manager.getRepository(MediaAsset);
 
-        ...(dto.altText !== undefined  ? { altText: dto.altText } : {}),
+      const media = await mediaRepository.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
 
-        ...(dto.caption !== undefined ? { caption: dto.caption } : {}),
-      },
-    );
+      if (!media) {
+        throw new NotFoundException('Media asset not found');
+      }
 
-    if (result.affected !== 1) {
-      throw new NotFoundException('Media asset not found');
-    }
+      if (dto.project !== undefined) {
+        media.project = dto.project;
+      }
+
+      if (dto.altText !== undefined) {
+        media.altText = dto.altText;
+      }
+
+      if (dto.caption !== undefined) {
+        media.caption = dto.caption;
+      }
+
+      const savedMedia = await mediaRepository.save(media);
+
+      await this.auditLogsService.record(
+        {
+          actorUserId: userId,
+          project: this.toAuditProject(savedMedia.project),
+          action: 'MEDIA_UPDATED',
+          entityType: 'MEDIA_ASSET',
+          entityId: savedMedia.id,
+          description: `${savedMedia.originalFilename} updated`,
+          metadata: {
+            changedFields: Object.entries(dto)
+              .filter(([, value]) => value !== undefined)
+              .map(([field]) => field),
+          },
+        },
+        manager,
+      );
+    });
 
     return this.findOne(id);
   }
 
-  async remove(id: string): Promise<void> {
-    const storageKey = await this.mediaRepository.manager.transaction(
-      async (manager): Promise<string> => {
-        const mediaRepository = manager.getRepository(MediaAsset);
+  async remove(id: string, userId: string): Promise<void> {
+      const deletedMedia = await this.mediaRepository.manager.transaction(
+        async (manager) => {
+          const mediaRepository = manager.getRepository(MediaAsset);
 
-        const media = await mediaRepository.findOne({
-          where: { id },
-          lock: { mode: 'pessimistic_write' },
-        });
-
-        if (!media) {
-          throw new NotFoundException('Media asset not found');
-        }
-
-        const usage = await this.getUsage(id, manager);
-
-        if (usage.total > 0) {
-          throw new ConflictException({
-            message: 'Media asset is currently in use',
-            usage,
+          const media = await mediaRepository.findOne({
+            where: { id },
+            lock: { mode: 'pessimistic_write' },
           });
-        }
 
-        await mediaRepository.softDelete({ id });
+          if (!media) {
+            throw new NotFoundException('Media asset not found');
+          }
 
-        return media.storageKey;
-      },
-    );
+          const usage = await this.getUsage(id, manager);
 
-    try {
-      await this.mediaStorageService.delete(storageKey);
-    } catch (error: unknown) {
-      this.logger.error(
-        `Failed to delete media file ${storageKey}: ${
-          error instanceof Error ? error.message : 'Unknown error'
-        }`,
+          if (usage.total > 0) {
+            throw new ConflictException({
+              message: 'Media asset is currently in use',
+              usage,
+            });
+          }
+
+          const result = await mediaRepository.softDelete({ id });
+
+          if (result.affected !== 1) {
+            throw new NotFoundException('Media asset not found');
+          }
+
+          await this.auditLogsService.record(
+            {
+              actorUserId: userId,
+              project: this.toAuditProject(media.project),
+              action: 'MEDIA_DELETED',
+              entityType: 'MEDIA_ASSET',
+              entityId: media.id,
+              description: `${media.originalFilename} deleted`,
+              metadata: {
+                mediaType: media.mediaType,
+                project: media.project,
+              },
+            },
+            manager,
+          );
+
+          return {
+            id: media.id,
+            project: media.project,
+            originalFilename: media.originalFilename,
+            mediaType: media.mediaType,
+            storageKey: media.storageKey,
+          };
+        },
       );
-
       try {
-        const restoreResult = await this.mediaRepository.restore({ id });
-
-        if (restoreResult.affected !== 1) {
-          throw new Error('Media record was not restored');
-        }
-      } catch (restoreError: unknown) {
+        await this.mediaStorageService.delete(deletedMedia.storageKey);
+      } catch (error: unknown) {
         this.logger.error(
-          `Failed to restore media record ${id}: ${
-            restoreError instanceof Error
-              ? restoreError.message
-              : 'Unknown error'
-          }`,
+          `Media ${deletedMedia.id} was deleted from the database and audited, ` +
+            `but physical file cleanup failed for ${deletedMedia.storageKey}: ${
+              error instanceof Error ? error.message : 'Unknown error'
+            }`,
         );
-
-        throw new ServiceUnavailableException('Media deletion failed and the database record could not be restored.');
       }
-
-      throw new ServiceUnavailableException('Unable to delete the media file. The database record was restored.');
     }
-  }
 
   private validateFile(
     file: UploadedMediaFile | undefined,
@@ -377,4 +439,16 @@ export class MediaService {
         seoSettingReferences.length,
     };
   }
+  private toAuditProject(project: MediaProject): ProjectCode | null {
+    if (project === MediaProject.WATER) {
+      return ProjectCode.WATER;
+    }
+
+    if (project === MediaProject.WASH) {
+      return ProjectCode.WASH;
+    }
+
+    return null;
+  }
+
 }

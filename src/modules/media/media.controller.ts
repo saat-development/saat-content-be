@@ -106,14 +106,21 @@ export class MediaController {
 
   @Patch(':id')
   @ApiOperation({summary: 'Update media metadata'})
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateMediaDto) {
-    return this.mediaService.update(id, dto);
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateMediaDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.mediaService.update(id, dto, user.id);
   }
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({summary: 'Delete an unused media asset'})
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.mediaService.remove(id);
+  remove(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.mediaService.remove(id, user.id);
   }
 }

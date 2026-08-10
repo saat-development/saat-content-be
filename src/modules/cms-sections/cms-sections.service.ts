@@ -7,6 +7,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, QueryFailedError, Repository } from 'typeorm';
 import { ContentStatus } from '../../common/enums/content-status.enum';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { CreateCmsSectionDto } from './dto/create-cms-section.dto';
 import { GetCmsSectionsQueryDto } from './dto/get-cms-sections-query.dto';
 import { ReorderCmsSectionsDto } from './dto/reorder-cms-section.dto';
@@ -23,26 +24,53 @@ export class CmsService {
   constructor(
     @InjectRepository(CmsSection)
     private readonly cmsSectionRepository: Repository<CmsSection>,
+    private readonly auditLogsService: AuditLogsService,
   ) {}
 
   async create(dto: CreateCmsSectionDto, userId: string) {
-    const section = this.cmsSectionRepository.create({
-      project: dto.project,
-      pageKey: dto.pageKey,
-      sectionKey: dto.sectionKey,
-      sectionType: dto.sectionType,
-      displayOrder: dto.displayOrder ?? 0,
-      status: ContentStatus.DRAFT,
-      createdBy: userId,
-      updatedBy: userId,
-      archivedAt: null,
-      primaryMediaId: null,
-      publishAt: null,
-      unpublishAt: null,
-    });
-
     try {
-      return await this.cmsSectionRepository.save(section);
+      return await this.cmsSectionRepository.manager.transaction(
+        async (manager) => {
+          const repository = manager.getRepository(CmsSection);
+
+          const section = repository.create({
+            project: dto.project,
+            pageKey: dto.pageKey,
+            sectionKey: dto.sectionKey,
+            sectionType: dto.sectionType,
+            displayOrder: dto.displayOrder ?? 0,
+            status: ContentStatus.DRAFT,
+            createdBy: userId,
+            updatedBy: userId,
+            archivedAt: null,
+            primaryMediaId: null,
+            publishAt: null,
+            unpublishAt: null,
+          });
+
+          const savedSection = await repository.save(section);
+
+          await this.auditLogsService.record(
+            {
+              actorUserId: userId,
+              project: savedSection.project,
+              action: 'SECTION_CREATED',
+              entityType: 'CMS_SECTION',
+              entityId: savedSection.id,
+              description: `CMS section ${savedSection.sectionKey} created`,
+              metadata: {
+                pageKey: savedSection.pageKey,
+                sectionKey: savedSection.sectionKey,
+                sectionType: savedSection.sectionType,
+                displayOrder: savedSection.displayOrder,
+              },
+            },
+            manager,
+          );
+
+          return savedSection;
+        },
+      );
     } catch (error: unknown) {
       if (this.isUniqueConstraintError(error)) {
         throw new ConflictException(
@@ -105,32 +133,62 @@ export class CmsService {
   }
 
   async update(id: string, dto: UpdateCmsSectionDto, userId: string) {
-    const section = await this.findSectionOrThrow(id);
-
-    if (dto.project !== undefined) {
-      section.project = dto.project;
-    }
-
-    if (dto.pageKey !== undefined) {
-      section.pageKey = dto.pageKey;
-    }
-
-    if (dto.sectionKey !== undefined) {
-      section.sectionKey = dto.sectionKey;
-    }
-
-    if (dto.sectionType !== undefined) {
-      section.sectionType = dto.sectionType;
-    }
-
-    if (dto.displayOrder !== undefined) {
-      section.displayOrder = dto.displayOrder;
-    }
-
-    section.updatedBy = userId;
-
     try {
-      return await this.cmsSectionRepository.save(section);
+      return await this.cmsSectionRepository.manager.transaction(
+        async (manager) => {
+          const repository = manager.getRepository(CmsSection);
+
+          const section = await repository.findOne({
+            where: { id },
+            lock: { mode: 'pessimistic_write' },
+          });
+
+          if (!section) {
+            throw new NotFoundException('CMS section not found');
+          }
+
+          if (dto.project !== undefined) {
+            section.project = dto.project;
+          }
+
+          if (dto.pageKey !== undefined) {
+            section.pageKey = dto.pageKey;
+          }
+
+          if (dto.sectionKey !== undefined) {
+            section.sectionKey = dto.sectionKey;
+          }
+
+          if (dto.sectionType !== undefined) {
+            section.sectionType = dto.sectionType;
+          }
+
+          if (dto.displayOrder !== undefined) {
+            section.displayOrder = dto.displayOrder;
+          }
+
+          section.updatedBy = userId;
+
+          const savedSection = await repository.save(section);
+
+          await this.auditLogsService.record(
+            {
+              actorUserId: userId,
+              project: savedSection.project,
+              action: 'SECTION_UPDATED',
+              entityType: 'CMS_SECTION',
+              entityId: savedSection.id,
+              description: `CMS section ${savedSection.sectionKey} updated`,
+              metadata: {
+                changedFields: this.getChangedFields(dto),
+              },
+            },
+            manager,
+          );
+
+          return savedSection;
+        },
+      );
     } catch (error: unknown) {
       if (this.isUniqueConstraintError(error)) {
         throw new ConflictException(
@@ -147,18 +205,42 @@ export class CmsService {
     dto: UpdateCmsSectionStatusDto,
     userId: string,
   ) {
-    const section = await this.findSectionOrThrow(id);
+    return this.cmsSectionRepository.manager.transaction(async (manager) => {
+      const repository = manager.getRepository(CmsSection);
 
-    section.status = dto.status;
-    section.updatedBy = userId;
+      const section = await repository.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
 
-    if (dto.status === ContentStatus.ARCHIVED) {
-      section.archivedAt = new Date();
-    } else {
-      section.archivedAt = null;
-    }
+      if (!section) {
+        throw new NotFoundException('CMS section not found');
+      }
 
-    return this.cmsSectionRepository.save(section);
+      section.status = dto.status;
+      section.updatedBy = userId;
+      section.archivedAt =
+        dto.status === ContentStatus.ARCHIVED ? new Date() : null;
+
+      const savedSection = await repository.save(section);
+
+      await this.auditLogsService.record(
+        {
+          actorUserId: userId,
+          project: savedSection.project,
+          action: this.getStatusAuditAction(dto.status),
+          entityType: 'CMS_SECTION',
+          entityId: savedSection.id,
+          description: `CMS section ${savedSection.sectionKey} status changed to ${dto.status}`,
+          metadata: {
+            status: dto.status,
+          },
+        },
+        manager,
+      );
+
+      return savedSection;
+    });
   }
 
   async reorder(dto: ReorderCmsSectionsDto, userId: string) {
@@ -200,6 +282,22 @@ export class CmsService {
           },
         );
       }
+
+      await this.auditLogsService.record(
+        {
+          actorUserId: userId,
+          project: dto.project,
+          action: 'SECTION_REORDERED',
+          entityType: 'CMS_SECTION',
+          entityId: null,
+          description: `CMS sections reordered for ${dto.pageKey}`,
+          metadata: {
+            pageKey: dto.pageKey,
+            sectionIds: ids,
+          },
+        },
+        manager,
+      );
     });
 
     return this.cmsSectionRepository.find({
@@ -224,6 +322,28 @@ export class CmsService {
     }
 
     return section;
+  }
+
+  private getStatusAuditAction(status: ContentStatus): string {
+    if (status === ContentStatus.PUBLISHED) {
+      return 'SECTION_PUBLISHED';
+    }
+
+    if (status === ContentStatus.HIDDEN) {
+      return 'SECTION_HIDDEN';
+    }
+
+    if (status === ContentStatus.ARCHIVED) {
+      return 'SECTION_ARCHIVED';
+    }
+
+    return 'SECTION_UPDATED';
+  }
+
+  private getChangedFields(dto: object): string[] {
+    return Object.entries(dto)
+      .filter(([, value]) => value !== undefined)
+      .map(([field]) => field);
   }
 
   private isUniqueConstraintError(error: unknown): boolean {

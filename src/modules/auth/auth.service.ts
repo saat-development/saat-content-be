@@ -5,17 +5,17 @@ import { DataSource, IsNull, Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomUUID } from 'crypto';
 
-import { User } from '../users/entities/user.entity';
-import { RefreshToken } from './entities/refresh-token.entity';
-import { LoginDto } from './dto/login.dto';
-import { ChangePasswordDto } from './dto/change-password.dto';
 import { UserStatus } from '../../common/enums/user-status.enum';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { User } from '../users/entities/user.entity';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { LoginDto } from './dto/login.dto';
+import { RefreshToken } from './entities/refresh-token.entity';
 
 @Injectable()
 export class AuthService {
   constructor(
     private readonly jwtService: JwtService,
-
     private readonly dataSource: DataSource,
 
     @InjectRepository(User)
@@ -23,6 +23,8 @@ export class AuthService {
 
     @InjectRepository(RefreshToken)
     private readonly refreshRepository: Repository<RefreshToken>,
+
+    private readonly auditLogsService: AuditLogsService,
   ) {}
 
   async login(dto: LoginDto) {
@@ -42,7 +44,28 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    const tokens = await this.generateTokens(user);
+    const tokens = await this.dataSource.transaction(async (manager) => {
+      const refreshRepository = manager.getRepository(RefreshToken);
+      const generatedTokens = await this.generateTokens(
+        user,
+        undefined,
+        refreshRepository,
+      );
+
+      await this.auditLogsService.record(
+        {
+          actorUserId: user.id,
+          project: null,
+          action: 'LOGIN',
+          entityType: 'USER',
+          entityId: user.id,
+          description: 'Admin login successful',
+        },
+        manager,
+      );
+
+      return generatedTokens;
+    });
 
     return {
       user: {
@@ -68,7 +91,6 @@ export class AuthService {
     });
 
     const refreshToken = randomUUID();
-
     const tokenHash = createHash('sha256').update(refreshToken).digest('hex');
 
     await repository.save({
@@ -182,6 +204,18 @@ export class AuthService {
           revokedAt: new Date(),
         },
       );
+
+      await this.auditLogsService.record(
+        {
+          actorUserId: token.userId,
+          project: null,
+          action: 'LOGOUT',
+          entityType: 'USER',
+          entityId: token.userId,
+          description: 'Admin logout successful',
+        },
+        manager,
+      );
     });
 
     return {
@@ -233,6 +267,18 @@ export class AuthService {
         {
           revokedAt: new Date(),
         },
+      );
+
+      await this.auditLogsService.record(
+        {
+          actorUserId: user.id,
+          project: null,
+          action: 'PASSWORD_CHANGED',
+          entityType: 'USER',
+          entityId: user.id,
+          description: 'Admin password changed',
+        },
+        manager,
       );
     });
 

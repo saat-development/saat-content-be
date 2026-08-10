@@ -1,12 +1,14 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { CmsSectionsController } from './cms-sections.controller';
+import { CmsTranslationsController } from './cms-translations.controller';
 import { CmsService } from './cms-sections.service';
 import { CmsTranslationsService } from './cms-translations.service';
 import { CmsSection } from './entities/cms-section.entity';
 import { CmsSectionTranslation } from './entities/cms-section-translation.entity';
 import { CmsSectionVersion } from './entities/cms-section-version.entity';
-import { CmsTranslationsController } from './cms-translations.controller';
+
 @Module({
   imports: [
     TypeOrmModule.forFeature([
@@ -14,6 +16,7 @@ import { CmsTranslationsController } from './cms-translations.controller';
       CmsSectionTranslation,
       CmsSectionVersion,
     ]),
+    AuditLogsModule,
   ],
   controllers: [CmsSectionsController, CmsTranslationsController],
   providers: [CmsService, CmsTranslationsService],
