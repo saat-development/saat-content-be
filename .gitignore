@@ -10,3 +10,6 @@ build/
 
 uploads/
 
+test-seed.js
+coverage/
+     

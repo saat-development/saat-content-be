@@ -3,7 +3,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { MediaProject } from '../../common/enums/media-project.enum';
 import { MediaAsset } from '../media/entities/media-asset.entity';
-import { MediaStorageService, OpenedMediaFile} from '../media/media-storage.service';
+import {
+  MediaStorageService,
+  OpenedMediaFile,
+} from '../media/media-storage.service';
 import { PublicMediaDto } from './dto/public-media.dto';
 
 type PublicMediaFileResult = {

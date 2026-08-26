@@ -5,20 +5,12 @@ import { PublicSeoController } from './public-seo.controller';
 import { PublicSeoService } from './public-seo.service';
 
 @Module({
-    imports: [
-        TypeOrmModule.forFeature([SeoSetting,]),
-    ],
+  imports: [TypeOrmModule.forFeature([SeoSetting])],
 
-    controllers: [
-        PublicSeoController,
-    ],
+  controllers: [PublicSeoController],
 
-    providers: [
-        PublicSeoService,
-    ],
+  providers: [PublicSeoService],
 
-    exports: [
-        PublicSeoService,
-    ],
+  exports: [PublicSeoService],
 })
 export class PublicSeoModule {}

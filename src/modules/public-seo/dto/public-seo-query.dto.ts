@@ -3,13 +3,13 @@ import { ProjectCode } from '../../../common/enums/project-code.enum';
 import { LanguageCode } from '../../../common/enums/language-code.enum';
 
 export class PublicSeoQueryDto {
-    @IsEnum(ProjectCode)
-    project: ProjectCode;
+  @IsEnum(ProjectCode)
+  project: ProjectCode;
 
-    @IsString()
-    @IsNotEmpty()
-    path: string;
+  @IsString()
+  @IsNotEmpty()
+  path: string;
 
-    @IsEnum(LanguageCode)
-    lang: LanguageCode;
+  @IsEnum(LanguageCode)
+  lang: LanguageCode;
 }

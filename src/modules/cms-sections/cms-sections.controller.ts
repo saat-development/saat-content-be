@@ -23,7 +23,6 @@ type AuthenticatedUser = {
   id: string;
 };
 
-
 @ApiTags('Admin CMS Sections')
 @ApiBearerAuth('access-token')
 @Controller('admin/cms-sections')

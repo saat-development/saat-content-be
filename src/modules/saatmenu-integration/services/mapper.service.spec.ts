@@ -1,0 +1,118 @@
+import { MapperService } from './mapper.service';
+
+describe('MapperService', () => {
+  let service: MapperService;
+
+  const fullProduct = {
+    id: 'PRODUCT_001',
+    name: 'Water Filter',
+    description: 'A filter',
+    category: 'Filter',
+    price: 120,
+    currency: 'USD',
+  };
+
+  beforeEach(() => {
+    service = new MapperService();
+  });
+
+  describe('mapProductDetail', () => {
+    it('maps every field of a full product payload', () => {
+      const result = service.mapProductDetail(fullProduct);
+
+      expect(result).toEqual({
+        id: 'PRODUCT_001',
+        name: 'Water Filter',
+        description: 'A filter',
+        price: 120,
+        currency: 'USD',
+      });
+    });
+
+    it('defaults description to an empty string when missing', () => {
+      const { description, ...productWithoutDescription } = fullProduct;
+
+      const result = service.mapProductDetail(productWithoutDescription);
+
+      expect(result.description).toBe('');
+    });
+
+    it('drops category from the mapped detail', () => {
+      const result = service.mapProductDetail(fullProduct);
+
+      expect(result).not.toHaveProperty('category');
+    });
+  });
+
+  describe('mapProductSummary', () => {
+    it('maps only summary fields', () => {
+      const result = service.mapProductSummary(fullProduct);
+
+      expect(result).toEqual({
+        id: 'PRODUCT_001',
+        name: 'Water Filter',
+        price: 120,
+        currency: 'USD',
+      });
+    });
+
+    it('omits description and category even when present', () => {
+      const result = service.mapProductSummary(fullProduct);
+
+      expect(result).not.toHaveProperty('description');
+      expect(result).not.toHaveProperty('category');
+    });
+  });
+
+  describe('mapCheckoutResponse', () => {
+    it('passes through the checkout fields', () => {
+      const result = service.mapCheckoutResponse({
+        checkoutUrl: 'https://saatmenu.com/checkout/1',
+        sessionId: 'SESSION_001',
+        status: 'PENDING',
+      });
+
+      expect(result).toEqual({
+        checkoutUrl: 'https://saatmenu.com/checkout/1',
+        sessionId: 'SESSION_001',
+        status: 'PENDING',
+      });
+    });
+  });
+
+  describe('mapPaymentResult', () => {
+    it('maps a fully populated payment result', () => {
+      const result = service.mapPaymentResult({
+        status: 'SUCCESS',
+        message: 'Payment processed successfully.',
+        referenceId: 'REF_001',
+        transactionId: 'TXN_001',
+      });
+
+      expect(result).toEqual({
+        status: 'SUCCESS',
+        message: 'Payment processed successfully.',
+        referenceId: 'REF_001',
+        transactionId: 'TXN_001',
+      });
+    });
+
+    it.each(['message', 'referenceId', 'transactionId'] as const)(
+      'defaults %s to an empty string when missing',
+      (field) => {
+        const input = {
+          status: 'FAILED',
+          message: 'declined',
+          referenceId: 'ref',
+          transactionId: 'txn',
+        };
+        delete input[field];
+
+        const result = service.mapPaymentResult(input);
+
+        expect(result[field]).toBe('');
+        expect(result.status).toBe('FAILED');
+      },
+    );
+  });
+});

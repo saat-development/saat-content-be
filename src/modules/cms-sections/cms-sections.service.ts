@@ -315,6 +315,7 @@ export class CmsService {
       where: {
         id,
       },
+      relations: { translations: true },
     });
 
     if (!section) {

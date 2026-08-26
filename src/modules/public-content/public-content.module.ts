@@ -7,9 +7,7 @@ import { PublicContentService } from './public-content.service';
 import { CmsSection } from '../cms-sections/entities/cms-section.entity';
 
 @Module({
-  imports: [
-    TypeOrmModule.forFeature([CmsSection]),
-  ],
+  imports: [TypeOrmModule.forFeature([CmsSection])],
   controllers: [PublicContentController],
   providers: [PublicContentService],
   exports: [PublicContentService],

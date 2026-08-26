@@ -45,7 +45,7 @@ export class MediaController {
   constructor(private readonly mediaService: MediaService) {}
 
   @Post()
-  @ApiOperation({summary: 'Upload a media file'})
+  @ApiOperation({ summary: 'Upload a media file' })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
@@ -88,24 +88,28 @@ export class MediaController {
       },
     }),
   )
-  upload(@UploadedFile() file: UploadedMediaFile | undefined, @Body() dto: CreateMediaDto, @CurrentUser() user: AuthenticatedUser) {
+  upload(
+    @UploadedFile() file: UploadedMediaFile | undefined,
+    @Body() dto: CreateMediaDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
     return this.mediaService.upload(file, dto, user.id);
   }
 
   @Get()
-  @ApiOperation({summary: 'Browse and search media assets'})
+  @ApiOperation({ summary: 'Browse and search media assets' })
   findAll(@Query() query: GetMediaQueryDto) {
     return this.mediaService.findAll(query);
   }
 
   @Get(':id')
-  @ApiOperation({summary: 'Get one media asset with usage references'})
+  @ApiOperation({ summary: 'Get one media asset with usage references' })
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.mediaService.findOne(id);
   }
 
   @Patch(':id')
-  @ApiOperation({summary: 'Update media metadata'})
+  @ApiOperation({ summary: 'Update media metadata' })
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateMediaDto,
@@ -116,7 +120,7 @@ export class MediaController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({summary: 'Delete an unused media asset'})
+  @ApiOperation({ summary: 'Delete an unused media asset' })
   remove(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,

@@ -16,10 +16,7 @@ import { CmsSection } from './cms-section.entity';
   'sectionId',
   'versionNumber',
 ])
-@Check(
-  'CHK_cms_section_versions_version_positive',
-  '"version_number" > 0',
-)
+@Check('CHK_cms_section_versions_version_positive', '"version_number" > 0')
 export class CmsSectionVersion {
   @PrimaryGeneratedColumn('uuid')
   id: string;

@@ -7,10 +7,7 @@ import { SaatmenuSettingsController } from './saatmenu-settings.controller';
 import { SaatmenuSettingsService } from './saatmenu-settings.service';
 
 @Module({
-  imports: [
-    TypeOrmModule.forFeature([SaatMenuSetting]),
-    AuditLogsModule,
-  ],
+  imports: [TypeOrmModule.forFeature([SaatMenuSetting]), AuditLogsModule],
   controllers: [SaatmenuSettingsController],
   providers: [SaatmenuSettingsService, SaatMenuEncryptionService],
   exports: [SaatmenuSettingsService, SaatMenuEncryptionService],

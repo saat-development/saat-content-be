@@ -4,9 +4,7 @@ import { ProjectCode } from '../../common/enums/project-code.enum';
 
 @Controller('public')
 export class PublicContentController {
-  constructor(
-    private readonly publicContentService: PublicContentService,
-  ) {}
+  constructor(private readonly publicContentService: PublicContentService) {}
 
   @Get('content')
   getAllContent(

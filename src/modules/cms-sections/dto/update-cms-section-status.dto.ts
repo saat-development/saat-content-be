@@ -3,13 +3,14 @@ import { ContentStatus } from '../../../common/enums/content-status.enum';
 
 const ALLOWED_STATUSES = [
   ContentStatus.DRAFT,
+  ContentStatus.PUBLISHED,
   ContentStatus.HIDDEN,
   ContentStatus.ARCHIVED,
 ];
 
 export class UpdateCmsSectionStatusDto {
   @IsIn(ALLOWED_STATUSES, {
-    message: 'status must be DRAFT, HIDDEN, or ARCHIVED',
+    message: 'status must be DRAFT, PUBLISHED, HIDDEN, or ARCHIVED',
   })
   status: ContentStatus;
 }

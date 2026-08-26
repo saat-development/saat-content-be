@@ -19,14 +19,19 @@ export class PublicMediaController {
   constructor(private readonly publicMediaService: PublicMediaService) {}
 
   @Get()
-  @ApiOperation({summary: 'List public media by project'})
-  getAllMedia(@Query('project', new ParseEnumPipe(MediaProject)) project: MediaProject) {
+  @ApiOperation({ summary: 'List public media by project' })
+  getAllMedia(
+    @Query('project', new ParseEnumPipe(MediaProject)) project: MediaProject,
+  ) {
     return this.publicMediaService.getAllMedia(project);
   }
 
   @Get(':id/file')
-  @ApiOperation({summary: 'Display a media file'})
-  async getFile(@Param('id', ParseUUIDPipe) id: string, @Res({passthrough: true}) response: Response): Promise<StreamableFile> {
+  @ApiOperation({ summary: 'Display a media file' })
+  async getFile(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile> {
     const { media, file } = await this.publicMediaService.getFile(id);
     response.setHeader('Content-Type', media.mimeType);
     response.setHeader('Content-Length', String(file.size));
@@ -36,7 +41,7 @@ export class PublicMediaController {
   }
 
   @Get(':id')
-  @ApiOperation({summary: 'Get one public media item'})
+  @ApiOperation({ summary: 'Get one public media item' })
   getMediaById(@Param('id', ParseUUIDPipe) id: string) {
     return this.publicMediaService.getMediaById(id);
   }

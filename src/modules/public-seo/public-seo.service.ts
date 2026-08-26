@@ -1,7 +1,4 @@
-import {
-    Injectable,
-    NotFoundException,
-}from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -12,49 +9,45 @@ import { PublicSeoDto } from './dto/public-seo.dto';
 
 @Injectable()
 export class PublicSeoService {
-    constructor(
-        @InjectRepository(SeoSetting)
-        private readonly seoRepository: Repository<SeoSetting>,
-    ){}
+  constructor(
+    @InjectRepository(SeoSetting)
+    private readonly seoRepository: Repository<SeoSetting>,
+  ) {}
 
-    async getSeo(
-        project: ProjectCode,
-        path: string,
-        lang: LanguageCode,
-    ): Promise<PublicSeoDto> {
+  async getSeo(
+    project: ProjectCode,
+    path: string,
+    lang: LanguageCode,
+  ): Promise<PublicSeoDto> {
+    const seo = await this.seoRepository.findOne({
+      where: {
+        project,
+        pagePath: path,
+        language: lang,
+      },
+      relations: {
+        openGraphImage: true,
+      },
+    });
 
-        const seo = await this.seoRepository.findOne({
-            where: {
-                project,
-                pagePath: path,
-                language: lang,
-            },
-            relations: {
-                openGraphImage: true,
-            },
-        });
-
-        if (!seo) {
-            throw new NotFoundException(
-                'SEO metadata not found',
-            );
-        }
-
-        return {
-            project: seo.project,
-            pagePath: seo.pagePath,
-            language: seo.language,
-            slug: seo.slug,
-            metaTitle: seo.metaTitle,
-            metaDescription: seo.metaDescription,
-            openGraphTitle: seo.openGraphTitle,
-            openGraphDescription: seo.openGraphDescription,
-            openGraphImageUrl: seo.openGraphImage?.publicUrl ?? null,
-            canonicalUrl: seo.canonicalUrl,
-            robotsIndex: seo.robotsIndex,
-            robotsFollow: seo.robotsFollow,
-            includeInSitemap: seo.includeInSitemap,
-        };
-        
+    if (!seo) {
+      throw new NotFoundException('SEO metadata not found');
     }
+
+    return {
+      project: seo.project,
+      pagePath: seo.pagePath,
+      language: seo.language,
+      slug: seo.slug,
+      metaTitle: seo.metaTitle,
+      metaDescription: seo.metaDescription,
+      openGraphTitle: seo.openGraphTitle,
+      openGraphDescription: seo.openGraphDescription,
+      openGraphImageUrl: seo.openGraphImage?.publicUrl ?? null,
+      canonicalUrl: seo.canonicalUrl,
+      robotsIndex: seo.robotsIndex,
+      robotsFollow: seo.robotsFollow,
+      includeInSitemap: seo.includeInSitemap,
+    };
+  }
 }

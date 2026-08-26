@@ -31,7 +31,6 @@ import { PublicSeoModule } from './modules/public-seo/public-seo.module';
         database: config.get<string>('DB_DATABASE', 'app'),
         autoLoadEntities: true,
         synchronize: false,
-
       }),
     }),
     AuthModule,

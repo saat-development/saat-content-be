@@ -4,7 +4,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
@@ -86,7 +85,8 @@ export class MediaService {
     dto: CreateMediaDto,
     userId: string,
   ): Promise<MediaAsset> {
-    const { file, allowedFile, originalFilename, mimeType } = this.validateFile(uploadedFile);
+    const { file, allowedFile, originalFilename, mimeType } =
+      this.validateFile(uploadedFile);
     const mediaId = randomUUID();
     const project = dto.project ?? MediaProject.GENERAL;
     const storedFile = await this.mediaStorageService.store(
@@ -157,11 +157,15 @@ export class MediaService {
     const queryBuilder = this.mediaRepository.createQueryBuilder('media');
 
     if (query.project) {
-      queryBuilder.andWhere('media.project = :project', {project: query.project});
+      queryBuilder.andWhere('media.project = :project', {
+        project: query.project,
+      });
     }
 
     if (query.mediaType) {
-      queryBuilder.andWhere('media.mediaType = :mediaType', {mediaType: query.mediaType});
+      queryBuilder.andWhere('media.mediaType = :mediaType', {
+        mediaType: query.mediaType,
+      });
     }
 
     if (query.search) {
@@ -177,7 +181,10 @@ export class MediaService {
       );
     }
 
-    queryBuilder.orderBy('media.createdAt', 'DESC').skip((page - 1) * limit).take(limit);
+    queryBuilder
+      .orderBy('media.createdAt', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit);
 
     const [data, total] = await queryBuilder.getManyAndCount();
 
@@ -201,11 +208,7 @@ export class MediaService {
     };
   }
 
-  async update(
-    id: string,
-    dto: UpdateMediaDto,
-    userId: string,
-  ) {
+  async update(id: string, dto: UpdateMediaDto, userId: string) {
     if (
       dto.project === undefined &&
       dto.altText === undefined &&
@@ -262,70 +265,70 @@ export class MediaService {
   }
 
   async remove(id: string, userId: string): Promise<void> {
-      const deletedMedia = await this.mediaRepository.manager.transaction(
-        async (manager) => {
-          const mediaRepository = manager.getRepository(MediaAsset);
+    const deletedMedia = await this.mediaRepository.manager.transaction(
+      async (manager) => {
+        const mediaRepository = manager.getRepository(MediaAsset);
 
-          const media = await mediaRepository.findOne({
-            where: { id },
-            lock: { mode: 'pessimistic_write' },
+        const media = await mediaRepository.findOne({
+          where: { id },
+          lock: { mode: 'pessimistic_write' },
+        });
+
+        if (!media) {
+          throw new NotFoundException('Media asset not found');
+        }
+
+        const usage = await this.getUsage(id, manager);
+
+        if (usage.total > 0) {
+          throw new ConflictException({
+            message: 'Media asset is currently in use',
+            usage,
           });
+        }
 
-          if (!media) {
-            throw new NotFoundException('Media asset not found');
-          }
+        const result = await mediaRepository.softDelete({ id });
 
-          const usage = await this.getUsage(id, manager);
+        if (result.affected !== 1) {
+          throw new NotFoundException('Media asset not found');
+        }
 
-          if (usage.total > 0) {
-            throw new ConflictException({
-              message: 'Media asset is currently in use',
-              usage,
-            });
-          }
-
-          const result = await mediaRepository.softDelete({ id });
-
-          if (result.affected !== 1) {
-            throw new NotFoundException('Media asset not found');
-          }
-
-          await this.auditLogsService.record(
-            {
-              actorUserId: userId,
-              project: this.toAuditProject(media.project),
-              action: 'MEDIA_DELETED',
-              entityType: 'MEDIA_ASSET',
-              entityId: media.id,
-              description: `${media.originalFilename} deleted`,
-              metadata: {
-                mediaType: media.mediaType,
-                project: media.project,
-              },
+        await this.auditLogsService.record(
+          {
+            actorUserId: userId,
+            project: this.toAuditProject(media.project),
+            action: 'MEDIA_DELETED',
+            entityType: 'MEDIA_ASSET',
+            entityId: media.id,
+            description: `${media.originalFilename} deleted`,
+            metadata: {
+              mediaType: media.mediaType,
+              project: media.project,
             },
-            manager,
-          );
-
-          return {
-            id: media.id,
-            project: media.project,
-            originalFilename: media.originalFilename,
-            mediaType: media.mediaType,
-            storageKey: media.storageKey,
-          };
-        },
-      );
-      try {
-        await this.mediaStorageService.delete(deletedMedia.storageKey);
-      } catch (error: unknown) {
-        this.logger.error(
-          `Media ${deletedMedia.id} was deleted from the database and audited, ` +
-            `but physical file cleanup failed for ${deletedMedia.storageKey}: ${
-              error instanceof Error ? error.message : 'Unknown error'
-            }`,
+          },
+          manager,
         );
-      }
+
+        return {
+          id: media.id,
+          project: media.project,
+          originalFilename: media.originalFilename,
+          mediaType: media.mediaType,
+          storageKey: media.storageKey,
+        };
+      },
+    );
+    try {
+      await this.mediaStorageService.delete(deletedMedia.storageKey);
+    } catch (error: unknown) {
+      this.logger.error(
+        `Media ${deletedMedia.id} was deleted from the database and audited, ` +
+          `but physical file cleanup failed for ${deletedMedia.storageKey}: ${
+            error instanceof Error ? error.message : 'Unknown error'
+          }`,
+      );
     }
+  }
 
   private validateFile(
     file: UploadedMediaFile | undefined,
@@ -347,23 +350,31 @@ export class MediaService {
     const allowedFile = ALLOWED_MEDIA_FILES[mimeType];
 
     if (!allowedFile) {
-      throw new BadRequestException('Unsupported media type. Allowed: JPG, JPEG, PNG, WEBP, GIF, MP4, WEBM and PDF.');
+      throw new BadRequestException(
+        'Unsupported media type. Allowed: JPG, JPEG, PNG, WEBP, GIF, MP4, WEBM and PDF.',
+      );
     }
 
-    const originalFilename = basename(file.originalname.replace(/\\/g, '/')).trim();
+    const originalFilename = basename(
+      file.originalname.replace(/\\/g, '/'),
+    ).trim();
 
     if (!originalFilename) {
       throw new BadRequestException('Original filename is required');
     }
 
     if (originalFilename.length > 255) {
-      throw new BadRequestException('Original filename must not exceed 255 characters');
+      throw new BadRequestException(
+        'Original filename must not exceed 255 characters',
+      );
     }
 
     const extension = extname(originalFilename).toLowerCase();
 
     if (!allowedFile.extensions.includes(extension)) {
-      throw new BadRequestException('File extension does not match the MIME type');
+      throw new BadRequestException(
+        'File extension does not match the MIME type',
+      );
     }
 
     return {
@@ -388,21 +399,32 @@ export class MediaService {
     return media;
   }
 
-  private async getUsage(id: string, manager? : EntityManager): Promise<MediaUsage> {
-    const cmsSectionRepository = manager? manager.getRepository(CmsSection) : this.cmsSectionRepository;
+  private async getUsage(
+    id: string,
+    manager?: EntityManager,
+  ): Promise<MediaUsage> {
+    const cmsSectionRepository = manager
+      ? manager.getRepository(CmsSection)
+      : this.cmsSectionRepository;
 
-    const siteSettingRepository = manager? manager.getRepository(SiteSetting) : this.siteSettingRepository;
+    const siteSettingRepository = manager
+      ? manager.getRepository(SiteSetting)
+      : this.siteSettingRepository;
 
-    const seoSettingRepository = manager? manager.getRepository(SeoSetting) : this.seoSettingRepository;
+    const seoSettingRepository = manager
+      ? manager.getRepository(SeoSetting)
+      : this.seoSettingRepository;
 
     const [cmsSections, siteSettings, seoSettings] = await Promise.all([
       cmsSectionRepository.find({
         where: { primaryMediaId: id },
       }),
 
-      siteSettingRepository.find({where: [{ logoMediaId: id }, { faviconMediaId: id }]}),
+      siteSettingRepository.find({
+        where: [{ logoMediaId: id }, { faviconMediaId: id }],
+      }),
 
-      seoSettingRepository.find({where: { openGraphImageId: id }})
+      seoSettingRepository.find({ where: { openGraphImageId: id } }),
     ]);
 
     const cmsSectionReferences = cmsSections.map((section) => ({
@@ -450,5 +472,4 @@ export class MediaService {
 
     return null;
   }
-
 }
