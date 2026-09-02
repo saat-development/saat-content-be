@@ -208,6 +208,7 @@ export class SiteSettingsService {
         project: In([mediaProject, MediaProject.GENERAL]),
         deletedAt: IsNull(),
       },
+      lock: { mode: 'pessimistic_write' },
     });
 
     if (!media) {

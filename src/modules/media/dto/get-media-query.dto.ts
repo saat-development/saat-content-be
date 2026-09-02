@@ -11,6 +11,12 @@ import {
 import { MediaProject } from '../../../common/enums/media-project.enum';
 import { MediaType } from '../../../common/enums/media-type.enum';
 
+export enum MediaUsageFilter {
+  ALL = 'all',
+  IN_USE = 'inUse',
+  UNUSED = 'unused',
+}
+
 function trimOptionalSearch({ value }: { value: unknown }): unknown {
   if (typeof value !== 'string') {
     return value;
@@ -44,8 +50,14 @@ export class GetMediaQueryDto {
   mediaType?: MediaType;
 
   @IsOptional()
+  @IsEnum(MediaUsageFilter)
+  usage?: MediaUsageFilter;
+
+  @IsOptional()
   @Transform(trimOptionalSearch)
   @IsString()
   @MaxLength(255)
   search?: string;
 }
+
+export type MediaUsageFilterValue = 'all' | 'inUse' | 'unused';

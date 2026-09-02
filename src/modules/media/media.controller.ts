@@ -102,6 +102,14 @@ export class MediaController {
     return this.mediaService.findAll(query);
   }
 
+  @Get('summary')
+  @ApiOperation({
+    summary: 'Aggregated media counts for the current workspace',
+  })
+  getSummary(@Query() query: GetMediaQueryDto) {
+    return this.mediaService.getSummary(query);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get one media asset with usage references' })
   findOne(@Param('id', ParseUUIDPipe) id: string) {
@@ -116,6 +124,41 @@ export class MediaController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.mediaService.update(id, dto, user.id);
+  }
+
+  @Patch(':id/file')
+  @ApiOperation({ summary: 'Replace media file' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: {
+        file: {
+          type: 'string',
+          format: 'binary',
+        },
+      },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: {
+        files: 1,
+        fields: 5,
+        parts: 6,
+        fileSize: MAX_MEDIA_FILE_SIZE_BYTES,
+        fieldSize: 16 * 1024,
+      },
+    }),
+  )
+  replaceFile(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file: UploadedMediaFile | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.mediaService.replaceFile(id, file, user.id);
   }
 
   @Delete(':id')

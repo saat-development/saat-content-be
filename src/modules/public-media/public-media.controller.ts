@@ -12,6 +12,10 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { MediaProject } from '../../common/enums/media-project.enum';
 import { PublicMediaService } from './public-media.service';
+import { ThumbnailQueryDto, ThumbnailFit } from './dto/thumbnail-query.dto';
+import sharp from 'sharp';
+
+type SharpFitEnum = keyof sharp.FitEnum;
 
 @ApiTags('Public Media')
 @Controller('public/media')
@@ -38,6 +42,38 @@ export class PublicMediaController {
     response.setHeader('Content-Disposition', 'inline');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     return new StreamableFile(file.stream);
+  }
+
+  @Get(':id/thumbnail')
+  @ApiOperation({ summary: 'Get image thumbnail' })
+  async getThumbnail(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) response: Response,
+    @Query() query: ThumbnailQueryDto,
+  ) {
+    const fitMap: Record<ThumbnailFit, SharpFitEnum> = {
+      [ThumbnailFit.COVER]: 'cover',
+      [ThumbnailFit.CONTAIN]: 'contain',
+      [ThumbnailFit.FILL]: 'fill',
+      [ThumbnailFit.INSIDE]: 'inside',
+    };
+
+    const { buffer, mimeType, etag } =
+      await this.publicMediaService.getThumbnail(id, {
+        width: query.w,
+        height: query.h,
+        fit: query.fit ? fitMap[query.fit] : undefined,
+      });
+
+    response.setHeader('Content-Type', mimeType);
+    response.setHeader('Content-Length', String(buffer.length));
+    response.setHeader('ETag', etag);
+    response.setHeader(
+      'Cache-Control',
+      'public, max-age=3600, must-revalidate',
+    );
+
+    return new StreamableFile(buffer);
   }
 
   @Get(':id')

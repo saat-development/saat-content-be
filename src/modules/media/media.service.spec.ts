@@ -20,7 +20,7 @@ import { MediaService } from './media.service';
 import { MediaStorageService } from './media-storage.service';
 
 type RepoMock = {
-  manager: { transaction: jest.Mock };
+  manager: { transaction: jest.Mock; query?: jest.Mock };
   createQueryBuilder: jest.Mock;
   findOne: jest.Mock;
   find: jest.Mock;
@@ -83,7 +83,10 @@ describe('MediaService', () => {
     manager = makeManager(managerMediaRepo);
 
     mediaRepo = {
-      manager: { transaction: jest.fn((cb) => cb(manager)) },
+      manager: {
+        transaction: jest.fn((cb) => cb(manager)),
+        query: jest.fn().mockResolvedValue([]),
+      },
       createQueryBuilder: jest.fn(),
       findOne: jest.fn(),
       find: jest.fn().mockResolvedValue([]),
@@ -268,7 +271,12 @@ describe('MediaService', () => {
 
       const result = await service.findAll({ page: 2, limit: 5 });
 
-      expect(result.data).toEqual(data);
+      expect(result.data).toEqual([
+        {
+          ...data[0],
+          usageCount: 0,
+        },
+      ]);
       expect(result.meta).toEqual({
         page: 2,
         limit: 5,
@@ -318,6 +326,156 @@ describe('MediaService', () => {
         expect.stringContaining('ILIKE :search'),
         { search: '%logo%' },
       );
+    });
+
+    describe('getUsageCountBatch (batched usage)', () => {
+      const mediaId1 = '11111111-1111-1111-1111-111111111111';
+      const mediaId2 = '22222222-2222-2222-2222-222222222222';
+      const mediaId3 = '33333333-3333-3333-3333-333333333333';
+
+      beforeEach(() => {
+        mediaRepo.manager.query.mockResolvedValue([]);
+      });
+
+      it('returns empty Map for empty mediaIds', async () => {
+        const result = await (service as any).getUsageCountBatch([]);
+
+        expect(result).toEqual(new Map());
+        expect(mediaRepo.manager.query).not.toHaveBeenCalled();
+      });
+
+      it('queries with single UUID array parameter for one media ID', async () => {
+        mediaRepo.manager.query.mockResolvedValueOnce([
+          { media_id: mediaId1, cnt: '2' },
+        ]);
+
+        const result = await (service as any).getUsageCountBatch([mediaId1]);
+
+        expect(mediaRepo.manager.query).toHaveBeenCalledWith(
+          expect.stringContaining('ANY($1::uuid[])'),
+          [[mediaId1]],
+        );
+        expect(result.get(mediaId1)).toBe(2);
+      });
+
+      it('queries with single UUID array parameter for multiple media IDs', async () => {
+        mediaRepo.manager.query.mockResolvedValueOnce([
+          { media_id: mediaId1, cnt: '1' },
+          { media_id: mediaId2, cnt: '3' },
+        ]);
+
+        const result = await (service as any).getUsageCountBatch([
+          mediaId1,
+          mediaId2,
+          mediaId3,
+        ]);
+
+        expect(mediaRepo.manager.query).toHaveBeenCalledWith(
+          expect.stringContaining('ANY($1::uuid[])'),
+          [[mediaId1, mediaId2, mediaId3]],
+        );
+        expect(result.get(mediaId1)).toBe(1);
+        expect(result.get(mediaId2)).toBe(3);
+        expect(result.get(mediaId3)).toBeUndefined();
+      });
+
+      it('aggregates usage from CMS sections', async () => {
+        mediaRepo.manager.query.mockResolvedValueOnce([
+          { media_id: mediaId1, cnt: '1' },
+        ]);
+
+        const result = await (service as any).getUsageCountBatch([mediaId1]);
+
+        expect(mediaRepo.manager.query).toHaveBeenCalledWith(
+          expect.stringContaining('cms_sections'),
+          expect.any(Array),
+        );
+        expect(result.get(mediaId1)).toBe(1);
+      });
+
+      it('aggregates usage from site_settings logo', async () => {
+        mediaRepo.manager.query.mockResolvedValueOnce([
+          { media_id: mediaId1, cnt: '1' },
+        ]);
+
+        const result = await (service as any).getUsageCountBatch([mediaId1]);
+
+        expect(mediaRepo.manager.query).toHaveBeenCalledWith(
+          expect.stringContaining('logo_media_id'),
+          expect.any(Array),
+        );
+        expect(result.get(mediaId1)).toBe(1);
+      });
+
+      it('aggregates usage from site_settings favicon', async () => {
+        mediaRepo.manager.query.mockResolvedValueOnce([
+          { media_id: mediaId1, cnt: '1' },
+        ]);
+
+        const result = await (service as any).getUsageCountBatch([mediaId1]);
+
+        expect(mediaRepo.manager.query).toHaveBeenCalledWith(
+          expect.stringContaining('favicon_media_id'),
+          expect.any(Array),
+        );
+        expect(result.get(mediaId1)).toBe(1);
+      });
+
+      it('aggregates usage from seo_settings open_graph_image', async () => {
+        mediaRepo.manager.query.mockResolvedValueOnce([
+          { media_id: mediaId1, cnt: '1' },
+        ]);
+
+        const result = await (service as any).getUsageCountBatch([mediaId1]);
+
+        expect(mediaRepo.manager.query).toHaveBeenCalledWith(
+          expect.stringContaining('open_graph_image_id'),
+          expect.any(Array),
+        );
+        expect(result.get(mediaId1)).toBe(1);
+      });
+
+      it('sums multiple references to same media across sources', async () => {
+        mediaRepo.manager.query.mockResolvedValueOnce([
+          { media_id: mediaId1, cnt: '3' },
+        ]);
+
+        const result = await (service as any).getUsageCountBatch([mediaId1]);
+
+        expect(result.get(mediaId1)).toBe(3);
+      });
+
+      it('returns zero for unused media through caller default', async () => {
+        mediaRepo.manager.query.mockResolvedValueOnce([]);
+
+        const result = await (service as any).getUsageCountBatch([mediaId1]);
+
+        expect(result.get(mediaId1)).toBeUndefined();
+      });
+
+      it('does not use per-item queries (no N+1)', async () => {
+        const ids = [mediaId1, mediaId2, mediaId3];
+        mediaRepo.manager.query.mockResolvedValueOnce([]);
+
+        await (service as any).getUsageCountBatch(ids);
+
+        expect(mediaRepo.manager.query).toHaveBeenCalledTimes(1);
+      });
+
+      it('uses parameterized query (no SQL interpolation)', async () => {
+        mediaRepo.manager.query.mockResolvedValueOnce([]);
+
+        await (service as any).getUsageCountBatch([mediaId1, mediaId2]);
+
+        const call = mediaRepo.manager.query.mock.calls[0];
+        const sql = call[0];
+        const params = call[1];
+
+        expect(params).toEqual([[mediaId1, mediaId2]]);
+        expect(sql).not.toContain(mediaId1);
+        expect(sql).not.toContain(mediaId2);
+        expect(sql).toContain('$1');
+      });
     });
   });
 

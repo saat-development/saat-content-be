@@ -202,12 +202,15 @@ describe('SiteSettingsService', () => {
         'user-1',
       );
 
-      expect(managerMediaRepo.findOne).toHaveBeenCalledWith({
-        where: expect.objectContaining({
-          id: 'media-2',
-          mediaType: MediaType.IMAGE,
+      expect(managerMediaRepo.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: 'media-2',
+            mediaType: MediaType.IMAGE,
+          }),
+          lock: { mode: 'pessimistic_write' },
         }),
-      });
+      );
     });
 
     it('merges every supported field when provided', async () => {
