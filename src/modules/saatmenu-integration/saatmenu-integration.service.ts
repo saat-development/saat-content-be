@@ -22,6 +22,10 @@ export class SaatmenuIntegrationService {
     return this.productService.getProducts(query);
   }
 
+  getCategories(project: ProjectCode) {
+    return this.productService.getCategories(project);
+  }
+
   getProductDetail(project: ProjectCode, productId: string) {
     return this.productService.getProductDetail(project, productId);
   }

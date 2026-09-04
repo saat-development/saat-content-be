@@ -1,10 +1,11 @@
 import { ReadStream } from 'fs';
+import { join, resolve as resolvePath } from 'path';
 
 import { MediaProject } from '../../common/enums/media-project.enum';
 import { MediaStorageService, StagedMediaFile } from './media-storage.service';
 import { UploadedMediaFile } from './interfaces/uploaded-media-file.interface';
 
-const uploadRoot = 'C:\\media-uploads';
+const uploadRoot = resolvePath('media-uploads-test-root');
 
 jest.mock('fs/promises', () => ({
   mkdir: jest.fn(),
@@ -59,13 +60,16 @@ describe('MediaStorageService', () => {
 
         expect(result.storageKey).toBe('water/2026/03/media-1.png');
         expect(writeFile).toHaveBeenCalledWith(
-          `${uploadRoot}\\water\\2026\\03\\media-1.png`,
+          join(uploadRoot, 'water', '2026', '03', 'media-1.png'),
           expect.any(Buffer),
           { flag: 'wx' },
         );
-        expect(mkdir).toHaveBeenCalledWith(`${uploadRoot}\\water\\2026\\03`, {
-          recursive: true,
-        });
+        expect(mkdir).toHaveBeenCalledWith(
+          join(uploadRoot, 'water', '2026', '03'),
+          {
+            recursive: true,
+          },
+        );
       } finally {
         jest.useRealTimers();
       }
@@ -108,9 +112,12 @@ describe('MediaStorageService', () => {
           expect.any(Buffer),
           { flag: 'wx' },
         );
-        expect(mkdir).toHaveBeenCalledWith(`${uploadRoot}\\water\\2026\\03`, {
-          recursive: true,
-        });
+        expect(mkdir).toHaveBeenCalledWith(
+          join(uploadRoot, 'water', '2026', '03'),
+          {
+            recursive: true,
+          },
+        );
       } finally {
         jest.useRealTimers();
       }
@@ -133,14 +140,20 @@ describe('MediaStorageService', () => {
     it('renames staged file to target and does NOT delete old file', async () => {
       const staged: StagedMediaFile = {
         storageKey: 'water/2026/03/media-1-abc.png',
-        temporaryPath: `${uploadRoot}\\water\\2026\\03\\media-1-abc.png.staging-abc`,
+        temporaryPath: join(
+          uploadRoot,
+          'water',
+          '2026',
+          '03',
+          'media-1-abc.png.staging-abc',
+        ),
       };
 
       await service.promoteStagedFile(staged);
 
       expect(rename).toHaveBeenCalledWith(
         staged.temporaryPath,
-        `${uploadRoot}\\water\\2026\\03\\media-1-abc.png`,
+        join(uploadRoot, 'water', '2026', '03', 'media-1-abc.png'),
       );
       expect(unlink).not.toHaveBeenCalled();
     });
@@ -148,7 +161,13 @@ describe('MediaStorageService', () => {
     it('does not delete old file even when different', async () => {
       const staged: StagedMediaFile = {
         storageKey: 'water/2026/03/media-1-abc.png',
-        temporaryPath: `${uploadRoot}\\water\\2026\\03\\media-1-abc.png.staging-abc`,
+        temporaryPath: join(
+          uploadRoot,
+          'water',
+          '2026',
+          '03',
+          'media-1-abc.png.staging-abc',
+        ),
       };
 
       await service.promoteStagedFile(staged);
@@ -161,7 +180,13 @@ describe('MediaStorageService', () => {
     it('unlinks the temporary path', async () => {
       const staged: StagedMediaFile = {
         storageKey: 'water/2026/03/media-1-abc.png',
-        temporaryPath: `${uploadRoot}\\water\\2026\\03\\media-1-abc.png.staging-abc`,
+        temporaryPath: join(
+          uploadRoot,
+          'water',
+          '2026',
+          '03',
+          'media-1-abc.png.staging-abc',
+        ),
       };
 
       await service.cleanupStagedFile(staged);
@@ -172,7 +197,13 @@ describe('MediaStorageService', () => {
     it('swallows errors', async () => {
       const staged: StagedMediaFile = {
         storageKey: 'water/2026/03/media-1-abc.png',
-        temporaryPath: `${uploadRoot}\\water\\2026\\03\\media-1-abc.png.staging-abc`,
+        temporaryPath: join(
+          uploadRoot,
+          'water',
+          '2026',
+          '03',
+          'media-1-abc.png.staging-abc',
+        ),
       };
       (unlink as jest.Mock).mockRejectedValueOnce(new Error('disk locked'));
 
@@ -185,7 +216,7 @@ describe('MediaStorageService', () => {
       await service.deleteOldFileAfterCommit('water/2026/02/media-1.png');
 
       expect(unlink).toHaveBeenCalledWith(
-        `${uploadRoot}\\water\\2026\\02\\media-1.png`,
+        join(uploadRoot, 'water', '2026', '02', 'media-1.png'),
       );
     });
 
@@ -215,7 +246,7 @@ describe('MediaStorageService', () => {
       const result = await service.open('water/2026/03/media-1.png');
 
       expect(createReadStream).toHaveBeenCalledWith(
-        `${uploadRoot}\\water\\2026\\03\\media-1.png`,
+        join(uploadRoot, 'water', '2026', '03', 'media-1.png'),
       );
       expect(result).toEqual({ stream, size: 42 });
     });
@@ -234,20 +265,23 @@ describe('MediaStorageService', () => {
       await service.delete('wash/2026/01/media-2.webp');
 
       expect(unlink).toHaveBeenCalledWith(
-        `${uploadRoot}\\wash\\2026\\01\\media-2.webp`,
+        join(uploadRoot, 'wash', '2026', '01', 'media-2.webp'),
       );
     });
   });
 
   describe('path traversal protection', () => {
-    it.each([
-      [''],
-      ['   '],
-      ['C:\\evil\\file.png'],
-      ['..\\..\\secret.txt'],
-      ['.'],
-    ])('rejects storage key %s', async (key) => {
-      await expect(service.open(key)).rejects.toThrow();
+    it.each([[''], ['   '], ['../../secret.txt'], ['.']])(
+      'rejects storage key %s',
+      async (key) => {
+        await expect(service.open(key)).rejects.toThrow();
+      },
+    );
+
+    it('rejects an absolute storage key', async () => {
+      await expect(
+        service.open(resolvePath('evil', 'file.png')),
+      ).rejects.toThrow();
     });
 
     it('allows keys nested below the upload root', async () => {

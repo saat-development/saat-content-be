@@ -34,7 +34,9 @@ describe('ProductService', () => {
   beforeEach(() => {
     merchantResolver = { resolve: jest.fn().mockResolvedValue(config) };
     client = {
-      getProducts: jest.fn().mockResolvedValue(products),
+      getProducts: jest
+        .fn()
+        .mockResolvedValue({ data: products, total: products.length }),
       getProductDetails: jest.fn(),
     };
     mapper = {
@@ -52,21 +54,36 @@ describe('ProductService', () => {
   });
 
   describe('getProducts', () => {
-    it('resolves the merchant and forwards search and category filters', async () => {
+    it('resolves the merchant and forwards search, category, page and limit', async () => {
       await service.getProducts({
         project: ProjectCode.WATER,
         search: 'filter',
-        category: 'Filter',
-      } as ProductListQueryDto);
+        category: 'CAT_FILTER',
+        page: 2,
+        limit: 10,
+      });
 
       expect(merchantResolver.resolve).toHaveBeenCalledWith(ProjectCode.WATER);
       expect(client.getProducts).toHaveBeenCalledWith(config, {
         search: 'filter',
-        category: 'Filter',
+        category: 'CAT_FILTER',
+        page: 2,
+        limit: 10,
       });
     });
 
-    it('maps every product to a summary DTO', async () => {
+    it('defaults page to 1 and limit to 20 when not provided', async () => {
+      await service.getProducts({
+        project: ProjectCode.WATER,
+      } as ProductListQueryDto);
+
+      expect(client.getProducts).toHaveBeenCalledWith(
+        config,
+        expect.objectContaining({ page: 1, limit: 20 }),
+      );
+    });
+
+    it('maps every returned product to a summary DTO', async () => {
       const result = await service.getProducts({
         project: ProjectCode.WATER,
       } as ProductListQueryDto);
@@ -75,36 +92,21 @@ describe('ProductService', () => {
       expect(result.data).toEqual([{ id: 'P1' }, { id: 'P2' }, { id: 'P3' }]);
     });
 
-    it('defaults limit to the full catalog length when not provided', async () => {
+    it('passes through the total, page and limit reported by the client', async () => {
+      client.getProducts.mockResolvedValue({ data: [products[0]], total: 7 });
+
       const result = await service.getProducts({
         project: ProjectCode.WATER,
-      } as ProductListQueryDto);
-
-      expect(result.limit).toBe(3);
-      expect(result.page).toBe(1);
-      expect(result.data).toHaveLength(3);
-    });
-
-    it('slices the products for the requested page', async () => {
-      const result = await service.getProducts({
-        project: ProjectCode.WATER,
-        page: 2,
-        limit: 2,
+        page: 3,
+        limit: 1,
       });
 
-      expect(result.data).toEqual([{ id: 'P3' }]);
-      expect(result.page).toBe(2);
-      expect(result.limit).toBe(2);
-    });
-
-    it('returns an empty page beyond the catalog bounds', async () => {
-      const result = await service.getProducts({
-        project: ProjectCode.WATER,
-        page: 5,
-        limit: 2,
+      expect(result).toEqual({
+        data: [{ id: 'P1' }],
+        page: 3,
+        limit: 1,
+        total: 7,
       });
-
-      expect(result.data).toEqual([]);
     });
   });
 

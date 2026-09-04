@@ -8,6 +8,7 @@
   "scripts": {
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
@@ -46,7 +47,8 @@
     "rxjs": "^7.8.1",
     "sharp": "^0.35.4",
     "swagger-ui-express": "^5.0.1",
-    "typeorm": "^1.1.0"
+    "typeorm": "^1.1.0",
+    "undici": "^7.29.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",

@@ -17,26 +17,32 @@ export class ProductService {
     const merchantConfig = await this.merchantResolverService.resolve(
       query.project,
     );
-    const products = await this.saatmenuClientService.getProducts(
+    const page = query.page || 1;
+    const limit = query.limit || 20;
+    const { data, total } = await this.saatmenuClientService.getProducts(
       merchantConfig,
       {
         search: query.search,
         category: query.category,
+        page,
+        limit,
       },
     );
 
-    const page = query.page || 1;
-    const limit = query.limit || products.length;
-    const startIndex = (page - 1) * limit;
-    const paginatedProducts = products.slice(startIndex, startIndex + limit);
-
     return {
-      data: paginatedProducts.map((product) =>
+      data: data.map((product) =>
         this.mapperService.mapProductSummary(product),
       ),
       page,
       limit,
+      total,
     };
+  }
+
+  async getCategories(project: ProjectCode) {
+    const merchantConfig = await this.merchantResolverService.resolve(project);
+
+    return this.saatmenuClientService.getCategories(merchantConfig);
   }
 
   async getProductDetail(project: ProjectCode, productId: string) {

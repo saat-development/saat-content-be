@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 
 import { ConnectionStatus } from '../../../common/enums/connection-status.enum';
 import { IntegrationResult } from '../../../common/enums/integration-result.enum';
@@ -7,9 +7,18 @@ import { IntegrationMonitoringService } from '../../integration-monitoring/integ
 import { MerchantConfig } from '../interfaces/saatmenu.interfaces';
 import { SaatmenuClientService } from './saatmenu-client.service';
 
+jest.mock('dns/promises', () => ({
+  lookup: jest.fn(),
+}));
+
+import { lookup } from 'dns/promises';
+
+const lookupMock = lookup as jest.Mock;
+
 describe('SaatmenuClientService', () => {
   let service: SaatmenuClientService;
   let monitoring: { createLog: jest.Mock };
+  let fetchMock: jest.Mock;
 
   const waterConfig: MerchantConfig = {
     project: ProjectCode.WATER,
@@ -18,34 +27,238 @@ describe('SaatmenuClientService', () => {
     baseUrl: 'https://api.saatmenu.com',
   };
 
+  const remoteProducts = [
+    {
+      id: 'PRODUCT_001',
+      name: 'SAAT Household Water Filter',
+      description: 'High-quality water filter for household use.',
+      categoryId: 'CAT_FILTER',
+    },
+    {
+      id: 'PRODUCT_002',
+      name: 'Replacement Filter',
+      description: 'Replacement filter for the SAAT Household Water Filter.',
+      categoryId: 'CAT_PART',
+    },
+  ];
+
+  const remoteCategories = [
+    { id: 'CAT_FILTER', name: 'Filter' },
+    { id: 'CAT_PART', name: 'Replacement Part' },
+  ];
+
+  const remoteVariants = [
+    { id: 'VAR_1', productId: 'PRODUCT_001', price: 120 },
+    { id: 'VAR_2', productId: 'PRODUCT_002', price: 30 },
+  ];
+
+  function jsonResponse(body: unknown, ok = true, status = 200) {
+    return {
+      ok,
+      status,
+      json: () => Promise.resolve(body),
+    } as Response;
+  }
+
+  function mockCatalogEndpoints() {
+    fetchMock.mockImplementation((url: URL) => {
+      const path = url.pathname;
+
+      if (path.endsWith('/products')) {
+        return Promise.resolve(
+          jsonResponse({ data: remoteProducts, total: remoteProducts.length }),
+        );
+      }
+
+      if (path.endsWith('/product-categories')) {
+        return Promise.resolve(jsonResponse(remoteCategories));
+      }
+
+      if (path.endsWith('/product-variants')) {
+        return Promise.resolve(jsonResponse(remoteVariants));
+      }
+
+      return Promise.resolve(
+        jsonResponse({ message: 'not found' }, false, 404),
+      );
+    });
+  }
+
   beforeEach(() => {
     monitoring = { createLog: jest.fn().mockResolvedValue(undefined) };
     service = new SaatmenuClientService(
       monitoring as unknown as IntegrationMonitoringService,
     );
+    fetchMock = jest.fn();
+    global.fetch = fetchMock;
+    lookupMock.mockReset();
+    lookupMock.mockResolvedValue([{ address: '203.0.113.10', family: 4 }]);
+    // Requests are allowlist-gated by design (see security tests below);
+    // default every other test to a config where the configured host is
+    // trusted, so they can focus on their own behavior.
+    process.env.SAAT_ALLOWED_HOSTS = 'api.saatmenu.com';
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete process.env.SAAT_ALLOWED_HOSTS;
   });
 
   describe('getProducts', () => {
-    it('returns the full catalog for a configured project', async () => {
-      const products = await service.getProducts(waterConfig);
+    it('returns the mapped catalog for a configured project', async () => {
+      mockCatalogEndpoints();
 
-      expect(products.map((p) => p.id)).toEqual(['PRODUCT_001', 'PRODUCT_002']);
+      const { data, total } = await service.getProducts(waterConfig);
+
+      expect(data).toEqual([
+        {
+          id: 'PRODUCT_001',
+          name: 'SAAT Household Water Filter',
+          description: 'High-quality water filter for household use.',
+          categoryId: 'CAT_FILTER',
+          category: 'Filter',
+          price: 120,
+          currency: 'USD',
+        },
+        {
+          id: 'PRODUCT_002',
+          name: 'Replacement Filter',
+          description:
+            'Replacement filter for the SAAT Household Water Filter.',
+          categoryId: 'CAT_PART',
+          category: 'Replacement Part',
+          price: 30,
+          currency: 'USD',
+        },
+      ]);
+      expect(total).toBe(2);
     });
 
-    it('filters by exact category match', async () => {
-      const products = await service.getProducts(waterConfig, {
+    it('slices the requested page from the full (bounded) catalog', async () => {
+      mockCatalogEndpoints();
+
+      const { data, total } = await service.getProducts(waterConfig, {
+        page: 2,
+        limit: 1,
+      });
+
+      expect(data.map((p) => p.id)).toEqual(['PRODUCT_002']);
+      expect(total).toBe(2);
+    });
+
+    it('does not report a product without a priced variant in `total`', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          return Promise.resolve(
+            jsonResponse({
+              data: remoteProducts,
+              total: remoteProducts.length,
+            }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse(remoteCategories));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          // Only PRODUCT_001 has a priced variant.
+          return Promise.resolve(
+            jsonResponse([
+              { id: 'VAR_1', productId: 'PRODUCT_001', price: 120 },
+            ]),
+          );
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      const { data, total } = await service.getProducts(waterConfig, {
+        page: 1,
+        limit: 20,
+      });
+
+      expect(data.map((p) => p.id)).toEqual(['PRODUCT_001']);
+      expect(total).toBe(1);
+    });
+
+    it('filters by category id', async () => {
+      mockCatalogEndpoints();
+
+      const { data } = await service.getProducts(waterConfig, {
+        category: 'CAT_FILTER',
+      });
+
+      expect(data.map((p) => p.id)).toEqual(['PRODUCT_001']);
+    });
+
+    it('also filters by category display name, for backward compatibility', async () => {
+      mockCatalogEndpoints();
+
+      const { data } = await service.getProducts(waterConfig, {
         category: 'Filter',
       });
 
-      expect(products.map((p) => p.id)).toEqual(['PRODUCT_001']);
+      expect(data.map((p) => p.id)).toEqual(['PRODUCT_001']);
     });
 
-    it('returns no products for an unmatched category', async () => {
-      const products = await service.getProducts(waterConfig, {
-        category: 'Nonexistent',
+    it('does not fail the listing when /product-categories fails', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          return Promise.resolve(
+            jsonResponse({
+              data: remoteProducts,
+              total: remoteProducts.length,
+            }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse({ message: 'boom' }, false, 500));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          return Promise.resolve(jsonResponse(remoteVariants));
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
       });
 
-      expect(products).toEqual([]);
+      const { data } = await service.getProducts(waterConfig);
+
+      expect(data.map((p) => p.id)).toEqual(['PRODUCT_001', 'PRODUCT_002']);
+      expect(data[0].category).toBeUndefined();
+    });
+
+    it('translates an invalid JSON response into ServiceUnavailableException', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.reject(new SyntaxError('Unexpected end of JSON input')),
+      });
+
+      await expect(service.getProducts(waterConfig)).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+    });
+
+    it('returns no products for an unmatched category id', async () => {
+      mockCatalogEndpoints();
+
+      const { data } = await service.getProducts(waterConfig, {
+        category: 'CAT_NONEXISTENT',
+      });
+
+      expect(data).toEqual([]);
     });
 
     it.each([
@@ -55,20 +268,17 @@ describe('SaatmenuClientService', () => {
     ])(
       'matches search %s case-insensitively against name or description',
       async (search, expected) => {
-        const products = await service.getProducts(waterConfig, { search });
+        mockCatalogEndpoints();
 
-        expect(products.map((p) => p.id)).toEqual(expected);
+        const { data } = await service.getProducts(waterConfig, { search });
+
+        expect(data.map((p) => p.id)).toEqual(expected);
       },
     );
 
-    it('does not mutate the internal catalog between calls', async () => {
-      await service.getProducts(waterConfig, { category: 'Filter' });
-      const all = await service.getProducts(waterConfig);
-
-      expect(all).toHaveLength(2);
-    });
-
     it('writes a SUCCESS log on completion', async () => {
+      mockCatalogEndpoints();
+
       await service.getProducts(waterConfig);
 
       expect(monitoring.createLog).toHaveBeenCalledWith(
@@ -82,35 +292,260 @@ describe('SaatmenuClientService', () => {
       );
     });
 
-    it('throws NotFoundException and writes a 404 FAILURE log for an unconfigured project', async () => {
-      const unknown = {
-        ...waterConfig,
-        project: 'UNKNOWN',
-      } as unknown as MerchantConfig;
+    it('throws ServiceUnavailableException and writes a 503 FAILURE log when the upstream API fails', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ message: 'boom' }, false, 500),
+      );
 
-      await expect(service.getProducts(unknown)).rejects.toThrow(
-        NotFoundException,
+      await expect(service.getProducts(waterConfig)).rejects.toThrow(
+        ServiceUnavailableException,
       );
       expect(monitoring.createLog).toHaveBeenCalledWith(
         expect.objectContaining({
           result: IntegrationResult.FAILURE,
-          connectionStatus: ConnectionStatus.CONNECTED,
-          httpStatus: 404,
+          connectionStatus: ConnectionStatus.DISCONNECTED,
+          httpStatus: 503,
         }),
       );
     });
 
+    it('throws when the /products response is malformed', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        if (url.pathname.endsWith('/products')) {
+          return Promise.resolve(jsonResponse({ notData: [] }));
+        }
+
+        return Promise.resolve(jsonResponse([]));
+      });
+
+      await expect(service.getProducts(waterConfig)).rejects.toThrow(
+        /malformed/,
+      );
+    });
+
+    it('omits a product that has no priced variant instead of defaulting its price to 0', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          return Promise.resolve(
+            jsonResponse({
+              data: remoteProducts,
+              total: remoteProducts.length,
+            }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse(remoteCategories));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          // Only PRODUCT_001 has a priced variant; PRODUCT_002 has none.
+          return Promise.resolve(
+            jsonResponse([
+              { id: 'VAR_1', productId: 'PRODUCT_001', price: 120 },
+            ]),
+          );
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      const { data } = await service.getProducts(waterConfig);
+
+      expect(data.map((p) => p.id)).toEqual(['PRODUCT_001']);
+    });
+
+    it('bounds the full-catalog scan and fails instead of looping forever when a search filter is applied', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          // `total` never matches accumulated length, and pages keep
+          // returning data — without a bound this would loop forever.
+          return Promise.resolve(
+            jsonResponse({
+              data: [{ id: 'X', name: 'Endless', categoryId: null }],
+              total: Number.MAX_SAFE_INTEGER,
+            }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse([]));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          return Promise.resolve(jsonResponse([]));
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      await expect(
+        service.getProducts(waterConfig, { search: 'x' }),
+      ).rejects.toThrow(/maximum supported page count/);
+    });
+
     it('swallows monitoring failures and still returns products', async () => {
+      mockCatalogEndpoints();
       monitoring.createLog.mockRejectedValue(new Error('db down'));
 
-      const products = await service.getProducts(waterConfig);
+      const { data } = await service.getProducts(waterConfig);
 
-      expect(products).toHaveLength(2);
+      expect(data).toHaveLength(2);
+    });
+  });
+
+  describe('outbound request safety', () => {
+    it('fails closed when SAAT_ALLOWED_HOSTS is not configured', async () => {
+      delete process.env.SAAT_ALLOWED_HOSTS;
+
+      await expect(service.getProducts(waterConfig)).rejects.toThrow(
+        /SAAT_ALLOWED_HOSTS/,
+      );
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects a base URL host that is not on SAAT_ALLOWED_HOSTS', async () => {
+      process.env.SAAT_ALLOWED_HOSTS = 'trusted.saatmenu.com';
+
+      await expect(service.getProducts(waterConfig)).rejects.toThrow(
+        /allowed hosts list/,
+      );
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(lookupMock).not.toHaveBeenCalled();
+    });
+
+    it('allows a base URL host that is on SAAT_ALLOWED_HOSTS', async () => {
+      mockCatalogEndpoints();
+      process.env.SAAT_ALLOWED_HOSTS = 'other.saatmenu.com,api.saatmenu.com';
+
+      await expect(service.getProducts(waterConfig)).resolves.toBeDefined();
+    });
+
+    it('rejects a non-https API base URL', async () => {
+      await expect(
+        service.getProducts({
+          ...waterConfig,
+          baseUrl: 'http://api.saatmenu.com',
+        }),
+      ).rejects.toThrow(/https/);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects a hostname that resolves to a private address (DNS rebinding)', async () => {
+      lookupMock.mockResolvedValue([{ address: '10.1.2.3', family: 4 }]);
+
+      await expect(service.getProducts(waterConfig)).rejects.toThrow(
+        /resolves to a disallowed address/,
+      );
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('allows a hostname whose resolved addresses are all public', async () => {
+      mockCatalogEndpoints();
+      lookupMock.mockResolvedValue([
+        { address: '203.0.113.10', family: 4 },
+        { address: '2001:db8::1', family: 6 },
+      ]);
+
+      await expect(service.getProducts(waterConfig)).resolves.toBeDefined();
+    });
+
+    it('pins the fetch connection to the resolved+validated addresses', async () => {
+      mockCatalogEndpoints();
+      lookupMock.mockResolvedValue([{ address: '203.0.113.99', family: 4 }]);
+
+      await service.getProducts(waterConfig);
+
+      const [, options] = fetchMock.mock.calls[0];
+      const dispatcher = (options as { dispatcher: unknown }).dispatcher;
+
+      expect(dispatcher).toBeDefined();
+    });
+
+    it('preserves a non-root base path when building endpoint URLs', async () => {
+      mockCatalogEndpoints();
+      process.env.SAAT_ALLOWED_HOSTS = 'api.saatmenu.com';
+
+      await service.getProducts({
+        ...waterConfig,
+        baseUrl: 'https://api.saatmenu.com/api/v1/',
+      });
+
+      const requestedUrls = fetchMock.mock.calls.map(
+        (call) => (call[0] as URL).href,
+      );
+
+      expect(requestedUrls).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('https://api.saatmenu.com/api/v1/products'),
+          expect.stringContaining(
+            'https://api.saatmenu.com/api/v1/product-categories',
+          ),
+          expect.stringContaining(
+            'https://api.saatmenu.com/api/v1/product-variants',
+          ),
+        ]),
+      );
+    });
+
+    it('never auto-follows redirects and applies a bounded timeout signal', async () => {
+      mockCatalogEndpoints();
+
+      await service.getProducts(waterConfig);
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.any(URL),
+        expect.objectContaining({
+          redirect: 'manual',
+          signal: expect.any(AbortSignal),
+        }),
+      );
+    });
+
+    it('treats a redirect response as a failure instead of trusting it', async () => {
+      fetchMock.mockResolvedValue(jsonResponse({}, false, 302));
+
+      await expect(service.getProducts(waterConfig)).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+    });
+  });
+
+  describe('getCategories', () => {
+    it('returns categories deduplicated by id, keeping distinct categories that share a name', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse([
+          { id: 'CAT_A', name: 'Filter' },
+          { id: 'CAT_B', name: 'Filter' },
+          { id: 'CAT_A', name: 'Filter' },
+        ]),
+      );
+
+      const categories = await service.getCategories(waterConfig);
+
+      expect(categories).toEqual([
+        { id: 'CAT_A', name: 'Filter' },
+        { id: 'CAT_B', name: 'Filter' },
+      ]);
     });
   });
 
   describe('getProductDetails', () => {
     it('returns the matching product', async () => {
+      mockCatalogEndpoints();
+
       const product = await service.getProductDetails(
         waterConfig,
         'PRODUCT_002',
@@ -126,7 +561,9 @@ describe('SaatmenuClientService', () => {
       );
     });
 
-    it('throws NotFoundException and writes a 404 FAILURE log for an unknown product id', async () => {
+    it('throws NotFoundException and writes a CONNECTED 404 FAILURE log for an unknown product id', async () => {
+      mockCatalogEndpoints();
+
       await expect(
         service.getProductDetails(waterConfig, 'MISSING'),
       ).rejects.toThrow(/MISSING/);
@@ -135,7 +572,27 @@ describe('SaatmenuClientService', () => {
         expect.objectContaining({
           operation: 'GET_PRODUCT_DETAIL',
           result: IntegrationResult.FAILURE,
+          connectionStatus: ConnectionStatus.CONNECTED,
           httpStatus: 404,
+        }),
+      );
+    });
+
+    it('writes a DISCONNECTED FAILURE log for a genuine upstream failure', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ message: 'boom' }, false, 500),
+      );
+
+      await expect(
+        service.getProductDetails(waterConfig, 'PRODUCT_001'),
+      ).rejects.toThrow(ServiceUnavailableException);
+
+      expect(monitoring.createLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'GET_PRODUCT_DETAIL',
+          result: IntegrationResult.FAILURE,
+          connectionStatus: ConnectionStatus.DISCONNECTED,
+          httpStatus: 503,
         }),
       );
     });
@@ -149,6 +606,8 @@ describe('SaatmenuClientService', () => {
     };
 
     it('creates a pending checkout session for an existing product', async () => {
+      mockCatalogEndpoints();
+
       const response = await service.checkout(waterConfig, request);
 
       expect(response).toEqual({
@@ -166,7 +625,9 @@ describe('SaatmenuClientService', () => {
       );
     });
 
-    it('throws NotFoundException with a CONNECTED 404 log for an unknown product', async () => {
+    it('throws NotFoundException with a 404 log for an unknown product', async () => {
+      mockCatalogEndpoints();
+
       await expect(
         service.checkout(waterConfig, { ...request, productId: 'MISSING' }),
       ).rejects.toThrow(NotFoundException);
@@ -175,26 +636,58 @@ describe('SaatmenuClientService', () => {
         expect.objectContaining({
           operation: 'CHECKOUT',
           result: IntegrationResult.FAILURE,
-          connectionStatus: ConnectionStatus.CONNECTED,
           httpStatus: 404,
         }),
       );
     });
 
-    it('writes a FAILURE log when the project has no catalog', async () => {
-      const unknown = {
-        ...waterConfig,
-        project: 'UNKNOWN',
-      } as unknown as MerchantConfig;
+    it('rejects checkout for a product that exists but has no priced variant', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        const path = url.pathname;
 
-      await expect(service.checkout(unknown, request)).rejects.toThrow(
+        if (path.endsWith('/products')) {
+          return Promise.resolve(
+            jsonResponse({
+              data: remoteProducts,
+              total: remoteProducts.length,
+            }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse(remoteCategories));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          // PRODUCT_001 (the requested id) has no priced variant.
+          return Promise.resolve(
+            jsonResponse([
+              { id: 'VAR_2', productId: 'PRODUCT_002', price: 30 },
+            ]),
+          );
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      await expect(service.checkout(waterConfig, request)).rejects.toThrow(
         NotFoundException,
+      );
+    });
+
+    it('writes a FAILURE log when the upstream API is unreachable', async () => {
+      fetchMock.mockRejectedValue(new Error('network down'));
+
+      await expect(service.checkout(waterConfig, request)).rejects.toThrow(
+        ServiceUnavailableException,
       );
       expect(monitoring.createLog).toHaveBeenCalledWith(
         expect.objectContaining({
           operation: 'CHECKOUT',
           result: IntegrationResult.FAILURE,
-          httpStatus: 404,
+          httpStatus: 500,
         }),
       );
     });

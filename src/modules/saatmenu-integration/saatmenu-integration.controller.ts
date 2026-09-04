@@ -10,6 +10,7 @@ import {
 import { SaatmenuIntegrationService } from './saatmenu-integration.service';
 import { CheckoutRequestDto } from './dto/checkout-request.dto';
 import { PaymentCallbackDto } from './dto/payment-callback.dto';
+import { CategoryListQueryDto } from './dto/category-list-query.dto';
 import { ProductDetailQueryDto } from './dto/product-detail-query.dto';
 import { ProductListQueryDto } from './dto/product-list-query.dto';
 import { WebhookPayloadDto } from './dto/webhook-payload.dto';
@@ -23,6 +24,11 @@ export class SaatmenuIntegrationController {
   @Get('products')
   getProducts(@Query() query: ProductListQueryDto) {
     return this.saatmenuIntegrationService.getProducts(query);
+  }
+
+  @Get('categories')
+  getCategories(@Query() query: CategoryListQueryDto) {
+    return this.saatmenuIntegrationService.getCategories(query.project);
   }
 
   @Get('products/:id')

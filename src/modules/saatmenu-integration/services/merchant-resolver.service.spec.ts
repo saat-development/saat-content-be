@@ -109,6 +109,86 @@ describe('MerchantResolverService', () => {
     );
   });
 
+  describe('env fallback', () => {
+    const originalEnv = { ...process.env };
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+    });
+
+    it('does not fall back when SAAT_ALLOW_ENV_FALLBACK is unset', async () => {
+      settings.getInternalConfiguration.mockRejectedValue(
+        new NotFoundException('not found'),
+      );
+      process.env.SAAT_API_URL = 'https://api.saatmenu.com';
+      process.env.SAAT_API_KEY = 'env-key';
+      delete process.env.SAAT_ALLOW_ENV_FALLBACK;
+      delete process.env.NODE_ENV;
+
+      await expect(service.resolve(ProjectCode.WASH)).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+    });
+
+    it('does not fall back in production even when explicitly enabled', async () => {
+      settings.getInternalConfiguration.mockRejectedValue(
+        new NotFoundException('not found'),
+      );
+      process.env.SAAT_API_URL = 'https://api.saatmenu.com';
+      process.env.SAAT_API_KEY = 'env-key';
+      process.env.SAAT_ALLOW_ENV_FALLBACK = 'true';
+      process.env.NODE_ENV = 'production';
+
+      await expect(service.resolve(ProjectCode.WASH)).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+    });
+
+    it('falls back to generic env credentials when explicitly enabled outside production', async () => {
+      settings.getInternalConfiguration.mockRejectedValue(
+        new NotFoundException('not found'),
+      );
+      process.env.SAAT_API_URL = 'https://api.saatmenu.com';
+      process.env.SAAT_API_KEY = 'env-key';
+      process.env.SAAT_BRAND = 'shared-brand';
+      process.env.SAAT_ALLOW_ENV_FALLBACK = 'true';
+      delete process.env.NODE_ENV;
+
+      const result = await service.resolve(ProjectCode.WASH);
+
+      expect(result).toEqual({
+        project: ProjectCode.WASH,
+        merchantId: 'shared-brand',
+        apiKey: 'env-key',
+        baseUrl: 'https://api.saatmenu.com',
+        brand: 'shared-brand',
+      });
+    });
+
+    it('prefers per-project env overrides over the generic credentials', async () => {
+      settings.getInternalConfiguration.mockRejectedValue(
+        new NotFoundException('not found'),
+      );
+      process.env.SAAT_API_URL = 'https://generic.saatmenu.com';
+      process.env.SAAT_API_KEY = 'generic-key';
+      process.env.SAAT_API_URL_WASH = 'https://wash.saatmenu.com';
+      process.env.SAAT_API_KEY_WASH = 'wash-key';
+      process.env.SAAT_BRAND_WASH = 'wash-brand';
+      process.env.SAAT_ALLOW_ENV_FALLBACK = 'true';
+      delete process.env.NODE_ENV;
+
+      const result = await service.resolve(ProjectCode.WASH);
+
+      expect(result).toEqual({
+        project: ProjectCode.WASH,
+        merchantId: 'wash-brand',
+        apiKey: 'wash-key',
+        baseUrl: 'https://wash.saatmenu.com',
+        brand: 'wash-brand',
+      });
+    });
+  });
+
   it('rethrows unrelated errors from the settings service', async () => {
     settings.getInternalConfiguration.mockRejectedValue(new Error('boom'));
 

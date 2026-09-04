@@ -1,9 +1,17 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { ProjectCode } from '../../../common/enums/project-code.enum';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { lookup } from 'dns/promises';
+import { isIP } from 'net';
+import { Agent } from 'undici';
 import { IntegrationResult } from '../../../common/enums/integration-result.enum';
 import { ConnectionStatus } from '../../../common/enums/connection-status.enum';
 import {
   SaatMenuProduct,
+  SaatMenuCategory,
   SaatMenuCheckoutRequest,
   SaatMenuCheckoutResponse,
   SaatMenuPaymentResult,
@@ -12,6 +20,45 @@ import {
 } from '../interfaces/saatmenu.interfaces';
 import { IntegrationMonitoringService } from '../../integration-monitoring/integration-monitoring.service';
 
+interface RemoteProductCategory {
+  id: string;
+  name: string;
+}
+
+interface RemoteProductVariant {
+  id: string;
+  productId: string;
+  price: number | null;
+}
+
+interface RemoteProduct {
+  id: string;
+  name: string;
+  description?: string | null;
+  categoryId?: string | null;
+}
+
+interface RemoteProductPage {
+  data: RemoteProduct[];
+  total: number;
+}
+
+interface PinnedAddress {
+  address: string;
+  family: number;
+}
+
+const DEFAULT_CURRENCY = 'USD';
+const REQUEST_TIMEOUT_MS = 10_000;
+// Hard bound on how many upstream pages a single request will scan when it
+// needs the full catalog (search/category filtering, or a direct product
+// lookup for detail/checkout). Prevents an unbounded/never-terminating loop
+// if the upstream API misreports `total` while still returning nonempty
+// pages, and caps how much a single unauthenticated request can amplify
+// into authenticated upstream calls.
+const MAX_CATALOG_PAGES = 20;
+const CATALOG_PAGE_SIZE = 100;
+
 @Injectable()
 export class SaatmenuClientService {
   constructor(
@@ -19,45 +66,6 @@ export class SaatmenuClientService {
   ) {}
 
   private readonly logger = new Logger(SaatmenuClientService.name);
-
-  private readonly mockCatalogs: Record<ProjectCode, SaatMenuProduct[]> = {
-    [ProjectCode.WATER]: [
-      {
-        id: 'PRODUCT_001',
-        name: 'SAAT Household Water Filter',
-        description: 'High-quality water filter for household use.',
-        category: 'Filter',
-        price: 120,
-        currency: 'USD',
-      },
-      {
-        id: 'PRODUCT_002',
-        name: 'Replacement Filter',
-        description: 'Replacement filter for the SAAT Household Water Filter.',
-        category: 'Replacement Part',
-        price: 30,
-        currency: 'USD',
-      },
-    ],
-    [ProjectCode.WASH]: [
-      {
-        id: 'PRODUCT_101',
-        name: 'SAAT Wash Commercial Machine',
-        description: 'High-performance washing machine for commercial use.',
-        category: 'Machine',
-        price: 950,
-        currency: 'USD',
-      },
-      {
-        id: 'PRODUCT_102',
-        name: 'Wash Detergent Pack',
-        description: 'Premium detergent pack for wash machines.',
-        category: 'Supply',
-        price: 25,
-        currency: 'USD',
-      },
-    ],
-  };
 
   private async writeLog(
     data: Parameters<IntegrationMonitoringService['createLog']>[0],
@@ -69,43 +77,454 @@ export class SaatmenuClientService {
     }
   }
 
-  private getCatalog(config: MerchantConfig): SaatMenuProduct[] {
-    const catalog = this.mockCatalogs[config.project];
+  /**
+   * Validates the configured API base URL before any credential is attached
+   * to a request, and resolves it to the exact addresses that will be used
+   * (returned as `pinnedAddresses` for fetchFromApi to pin the connection
+   * to — see there for why that matters).
+   *
+   * apiBaseUrl is admin-editable via the settings API: a settings user could
+   * update only apiBaseUrl while leaving the existing encrypted API key
+   * intact, then trigger any public catalog/checkout route to have that key
+   * sent to whatever host they chose. HTTPS and a private-address check
+   * alone don't stop this — they don't stop a *public* attacker-controlled
+   * HTTPS server either. So SAAT_ALLOWED_HOSTS is mandatory here: requests
+   * fail closed (503) unless it's configured with at least one trusted host,
+   * and the base URL's host must be on that list.
+   */
+  private async resolveSafeBaseUrl(
+    baseUrl: string,
+  ): Promise<{ url: URL; pinnedAddresses: PinnedAddress[] }> {
+    let url: URL;
 
-    if (!catalog) {
-      throw new NotFoundException(
-        `No catalog found for project: ${config.project}`,
+    try {
+      url = new URL(baseUrl);
+    } catch {
+      throw new ServiceUnavailableException('Invalid SaatMenu API base URL');
+    }
+
+    if (url.protocol !== 'https:') {
+      throw new ServiceUnavailableException(
+        'SaatMenu API base URL must use https',
       );
     }
 
-    return catalog;
+    const allowedHosts = (process.env.SAAT_ALLOWED_HOSTS ?? '')
+      .split(',')
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean);
+
+    if (allowedHosts.length === 0) {
+      throw new ServiceUnavailableException(
+        'SaatMenu API is not configured: SAAT_ALLOWED_HOSTS must list at least one trusted host',
+      );
+    }
+
+    if (!allowedHosts.includes(url.hostname.toLowerCase())) {
+      throw new ServiceUnavailableException(
+        'SaatMenu API base URL host is not on the allowed hosts list',
+      );
+    }
+
+    const pinnedAddresses = await this.resolvePublicAddresses(url.hostname);
+
+    return { url, pinnedAddresses };
+  }
+
+  /**
+   * Resolves a hostname (already allowlist-checked) to its addresses and
+   * rejects any that are loopback/private/link-local — an allowlisted
+   * *hostname* can still resolve to a private address via DNS rebinding.
+   * Returns the resolved addresses so the caller can pin the actual network
+   * connection to them (fetchFromApi), since fetch's own independent
+   * resolution could otherwise land on a different, unvalidated address.
+   */
+  private async resolvePublicAddresses(
+    hostname: string,
+  ): Promise<PinnedAddress[]> {
+    const literalFamily = isIP(hostname);
+
+    if (literalFamily) {
+      if (this.isBlockedHost(hostname)) {
+        throw new ServiceUnavailableException(
+          'SaatMenu API base URL host is not allowed',
+        );
+      }
+
+      return [{ address: hostname, family: literalFamily }];
+    }
+
+    let addresses: PinnedAddress[];
+
+    try {
+      addresses = await lookup(hostname, { all: true });
+    } catch (error) {
+      throw new ServiceUnavailableException(
+        `Failed to resolve SaatMenu API host: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
+    }
+
+    if (addresses.length === 0) {
+      throw new ServiceUnavailableException(
+        'SaatMenu API host did not resolve to any address',
+      );
+    }
+
+    if (addresses.some((entry) => this.isBlockedHost(entry.address))) {
+      throw new ServiceUnavailableException(
+        'SaatMenu API base URL host resolves to a disallowed address',
+      );
+    }
+
+    return addresses;
+  }
+
+  private isBlockedHost(hostname: string): boolean {
+    const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+
+    if (host === 'localhost' || host === '0.0.0.0') {
+      return true;
+    }
+
+    if (
+      host === '::1' ||
+      host.startsWith('fe80:') ||
+      /^f[cd][0-9a-f]{2}:/.test(host)
+    ) {
+      return true;
+    }
+
+    const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+
+    if (ipv4Match) {
+      const a = Number(ipv4Match[1]);
+      const b = Number(ipv4Match[2]);
+
+      if (
+        a === 127 ||
+        a === 10 ||
+        a === 0 ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        (a === 169 && b === 254)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /** Joins an endpoint path onto the base URL while preserving any base pathname (e.g. /api/v1/). */
+  private buildUrl(base: URL, path: string): URL {
+    const basePath = base.pathname.endsWith('/')
+      ? base.pathname
+      : `${base.pathname}/`;
+    const relativePath = path.replace(/^\/+/, '');
+
+    return new URL(`${basePath}${relativePath}`, base.origin);
+  }
+
+  private async fetchFromApi<T>(
+    config: MerchantConfig,
+    path: string,
+    searchParams?: Record<string, string>,
+  ): Promise<T> {
+    const { url: base, pinnedAddresses } = await this.resolveSafeBaseUrl(
+      config.baseUrl,
+    );
+    const url = this.buildUrl(base, path);
+
+    for (const [key, value] of Object.entries(searchParams ?? {})) {
+      url.searchParams.set(key, value);
+    }
+
+    if (config.brand && !url.searchParams.has('brand')) {
+      url.searchParams.set('brand', config.brand);
+    }
+
+    // Pin the connection to exactly the addresses validated above, so the
+    // socket fetch actually opens cannot differ from (e.g. via a second,
+    // independent DNS resolution racing a rebind) what was checked.
+    const dispatcher = new Agent({
+      connect: {
+        lookup: (
+          _hostname: string,
+          options: { all?: boolean },
+          callback: (
+            error: Error | null,
+            address: PinnedAddress[] | string,
+            family?: number,
+          ) => void,
+        ) => {
+          if (options?.all) {
+            callback(null, pinnedAddresses);
+          } else {
+            callback(
+              null,
+              pinnedAddresses[0].address,
+              pinnedAddresses[0].family,
+            );
+          }
+        },
+      },
+    });
+
+    try {
+      let response: Response;
+
+      try {
+        response = await fetch(url, {
+          headers: { Authorization: `Bearer ${config.apiKey}` },
+          // Never auto-follow redirects: an upstream redirect response
+          // would otherwise resend the Bearer API key to whatever host it
+          // names.
+          redirect: 'manual',
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          // @ts-expect-error -- `dispatcher` is a Node/undici fetch extension not in the DOM lib types.
+          dispatcher,
+        });
+      } catch (error) {
+        throw new ServiceUnavailableException(
+          `Failed to reach SaatMenu API at ${path}: ${
+            error instanceof Error ? error.message : 'Unknown error'
+          }`,
+        );
+      }
+
+      if (!response.ok) {
+        throw new ServiceUnavailableException(
+          `SaatMenu API request to ${path} failed with status ${response.status}`,
+        );
+      }
+
+      try {
+        return (await response.json()) as T;
+      } catch (error) {
+        throw new ServiceUnavailableException(
+          `SaatMenu API returned an invalid JSON response for ${path}: ${
+            error instanceof Error ? error.message : 'Unknown error'
+          }`,
+        );
+      }
+    } finally {
+      await dispatcher.close();
+    }
+  }
+
+  private parseProductPage(body: unknown, path: string): RemoteProductPage {
+    const candidate = body as Partial<RemoteProductPage> | null;
+
+    if (
+      !candidate ||
+      typeof candidate !== 'object' ||
+      !Array.isArray(candidate.data) ||
+      typeof candidate.total !== 'number' ||
+      !Number.isFinite(candidate.total)
+    ) {
+      throw new ServiceUnavailableException(
+        `SaatMenu API returned a malformed response for ${path}`,
+      );
+    }
+
+    return candidate as RemoteProductPage;
+  }
+
+  private async fetchProductsPage(
+    config: MerchantConfig,
+    page: number,
+    limit: number,
+  ): Promise<RemoteProductPage> {
+    const body = await this.fetchFromApi<unknown>(config, '/products', {
+      isAvailable: 'true',
+      page: String(page),
+      limit: String(limit),
+    });
+
+    return this.parseProductPage(body, '/products');
+  }
+
+  /**
+   * Scans the full upstream catalog, bounded to MAX_CATALOG_PAGES. Only used
+   * when the caller needs to search across every product (a search/category
+   * filter, or a direct id lookup for detail/checkout) rather than a single
+   * storefront listing page.
+   */
+  private async fetchAllProducts(
+    config: MerchantConfig,
+  ): Promise<RemoteProduct[]> {
+    const products: RemoteProduct[] = [];
+
+    for (let page = 1; page <= MAX_CATALOG_PAGES; page += 1) {
+      const body = await this.fetchProductsPage(
+        config,
+        page,
+        CATALOG_PAGE_SIZE,
+      );
+
+      products.push(...body.data);
+
+      if (products.length >= body.total || body.data.length === 0) {
+        return products;
+      }
+    }
+
+    throw new ServiceUnavailableException(
+      'SaatMenu product catalog exceeded the maximum supported page count',
+    );
+  }
+
+  /**
+   * Category names are cosmetic display data only (ProductSummaryDto/
+   * ProductDetailsDto don't even include them, and filtering matches on
+   * categoryId, not this map) — so a /product-categories failure must not
+   * take down product listing. Falls back to an empty map and logs instead.
+   */
+  private async fetchCategoryMap(
+    config: MerchantConfig,
+  ): Promise<Map<string, string>> {
+    try {
+      const categories = await this.fetchFromApi<RemoteProductCategory[]>(
+        config,
+        '/product-categories',
+      );
+
+      return new Map(
+        categories.map((category) => [category.id, category.name]),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Failed to fetch SaatMenu categories; continuing without category names: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
+
+      return new Map();
+    }
+  }
+
+  private async fetchMinPriceMap(
+    config: MerchantConfig,
+  ): Promise<Map<string, number>> {
+    const variants = await this.fetchFromApi<RemoteProductVariant[]>(
+      config,
+      '/product-variants',
+    );
+
+    const minPriceByProductId = new Map<string, number>();
+
+    for (const variant of variants) {
+      if (variant.price == null) {
+        continue;
+      }
+
+      const currentMin = minPriceByProductId.get(variant.productId);
+
+      if (currentMin === undefined || variant.price < currentMin) {
+        minPriceByProductId.set(variant.productId, variant.price);
+      }
+    }
+
+    return minPriceByProductId;
+  }
+
+  /** Full catalog + lookups, for the id-search paths (detail, checkout). Bounded by fetchAllProducts. */
+  private async fetchCatalog(config: MerchantConfig): Promise<{
+    products: RemoteProduct[];
+    categoriesById: Map<string, string>;
+    minPriceByProductId: Map<string, number>;
+  }> {
+    const [products, categoriesById, minPriceByProductId] = await Promise.all([
+      this.fetchAllProducts(config),
+      this.fetchCategoryMap(config),
+      this.fetchMinPriceMap(config),
+    ]);
+
+    return { products, categoriesById, minPriceByProductId };
+  }
+
+  private toSaatMenuProduct(
+    product: RemoteProduct,
+    categoriesById: Map<string, string>,
+    minPriceByProductId: Map<string, number>,
+  ): SaatMenuProduct {
+    return {
+      id: product.id,
+      name: product.name,
+      description: product.description ?? undefined,
+      categoryId: product.categoryId ?? undefined,
+      category: product.categoryId
+        ? categoriesById.get(product.categoryId)
+        : undefined,
+      price: minPriceByProductId.get(product.id) ?? null,
+      currency: DEFAULT_CURRENCY,
+    };
+  }
+
+  private isSaleable(
+    product: SaatMenuProduct,
+  ): product is SaatMenuProduct & { price: number } {
+    return product.price !== null;
   }
 
   async getProducts(
     config: MerchantConfig,
-    filters?: { search?: string; category?: string },
-  ): Promise<SaatMenuProduct[]> {
+    options?: {
+      search?: string;
+      category?: string;
+      page?: number;
+      limit?: number;
+    },
+  ): Promise<{ data: SaatMenuProduct[]; total: number }> {
     const startTime = Date.now();
+    const page = options?.page ?? 1;
+    const limit = options?.limit ?? 20;
 
     try {
       this.logger.log(`Fetching products for merchant: ${config.merchantId}`);
-      let products = [...this.getCatalog(config)];
 
-      if (filters?.category) {
-        products = products.filter(
-          (product) => product.category === filters.category,
+      // Saleability (a priced variant) can only be known after fetching
+      // variants, so filtering — and therefore an accurate `total` and
+      // pagination — has to happen over the whole (bounded) catalog rather
+      // than a single upstream page; slicing an upstream page first would
+      // make pages sparse and `total` overcount unsellable products.
+      const { products, categoriesById, minPriceByProductId } =
+        await this.fetchCatalog(config);
+
+      let mapped = products
+        .map((product) =>
+          this.toSaatMenuProduct(product, categoriesById, minPriceByProductId),
+        )
+        .filter((product) => this.isSaleable(product));
+
+      if (options?.category) {
+        // Accept both the categoryId (current contract) and the display
+        // name (what the original API accepted), so existing callers using
+        // ?category=<name> keep working.
+        mapped = mapped.filter(
+          (product) =>
+            product.categoryId === options.category ||
+            product.category === options.category,
         );
       }
 
-      if (filters?.search) {
-        const search = filters.search.toLowerCase();
+      if (options?.search) {
+        const search = options.search.toLowerCase();
 
-        products = products.filter(
+        mapped = mapped.filter(
           (product) =>
             product.name.toLowerCase().includes(search) ||
             (product.description ?? '').toLowerCase().includes(search),
         );
       }
+
+      const startIndex = (page - 1) * limit;
+      const result = {
+        data: mapped.slice(startIndex, startIndex + limit),
+        total: mapped.length,
+      };
 
       await this.writeLog({
         project: config.project,
@@ -117,20 +536,38 @@ export class SaatmenuClientService {
         message: 'Products retrieved successfully',
       });
 
-      return products;
+      return result;
     } catch (error) {
       await this.writeLog({
         project: config.project,
         operation: 'GET_PRODUCTS',
         result: IntegrationResult.FAILURE,
-        connectionStatus: ConnectionStatus.CONNECTED,
-        httpStatus: error instanceof NotFoundException ? 404 : 500,
+        connectionStatus: ConnectionStatus.DISCONNECTED,
+        httpStatus: error instanceof NotFoundException ? 404 : 503,
         responseTimeMs: Date.now() - startTime,
         message: error instanceof Error ? error.message : 'Unknown error',
       });
 
       throw error;
     }
+  }
+
+  async getCategories(config: MerchantConfig): Promise<SaatMenuCategory[]> {
+    const categories = await this.fetchFromApi<RemoteProductCategory[]>(
+      config,
+      '/product-categories',
+    );
+
+    // Dedupe by id, not name — two distinct categories can share a display
+    // name, and merging them by name would make one unselectable.
+    const byId = new Map<string, SaatMenuCategory>(
+      categories.map((category) => [
+        category.id,
+        { id: category.id, name: category.name },
+      ]),
+    );
+
+    return Array.from(byId.values());
   }
 
   async getProductDetails(
@@ -144,15 +581,22 @@ export class SaatmenuClientService {
         `Getting details for product ${productId} for merchant: ${config.merchantId}`,
       );
 
-      const product = this.getCatalog(config).find(
-        (item) => item.id === productId,
-      );
+      const { products, categoriesById, minPriceByProductId } =
+        await this.fetchCatalog(config);
+
+      const product = products.find((item) => item.id === productId);
 
       if (!product) {
         throw new NotFoundException(
           `Product ${productId} not found for merchant: ${config.merchantId}`,
         );
       }
+
+      const mapped = this.toSaatMenuProduct(
+        product,
+        categoriesById,
+        minPriceByProductId,
+      );
 
       await this.writeLog({
         project: config.project,
@@ -164,14 +608,17 @@ export class SaatmenuClientService {
         message: `Retrieved product ${productId}`,
       });
 
-      return product;
+      return mapped;
     } catch (error) {
       await this.writeLog({
         project: config.project,
         operation: 'GET_PRODUCT_DETAIL',
         result: IntegrationResult.FAILURE,
-        connectionStatus: ConnectionStatus.CONNECTED,
-        httpStatus: error instanceof NotFoundException ? 404 : 500,
+        connectionStatus:
+          error instanceof NotFoundException
+            ? ConnectionStatus.CONNECTED
+            : ConnectionStatus.DISCONNECTED,
+        httpStatus: error instanceof NotFoundException ? 404 : 503,
         responseTimeMs: Date.now() - startTime,
         message: error instanceof Error ? error.message : 'Unknown error',
       });
@@ -191,11 +638,13 @@ export class SaatmenuClientService {
         `Initiating checkout for product ${request.productId} for merchant: ${config.merchantId}`,
       );
 
-      const product = this.getCatalog(config).find(
-        (item) => item.id === request.productId,
-      );
+      const { products, minPriceByProductId } = await this.fetchCatalog(config);
+      const product = products.find((item) => item.id === request.productId);
 
-      if (!product) {
+      // A product with no priced variant is unsellable — getProducts()
+      // already omits it from the storefront listing, so checkout must
+      // reject it too rather than trusting a directly-submitted product id.
+      if (!product || !minPriceByProductId.has(product.id)) {
         throw new NotFoundException(
           `Product ${request.productId} not found for merchant: ${config.merchantId}`,
         );

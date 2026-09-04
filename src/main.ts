@@ -6,9 +6,12 @@ import { setupSwagger } from './config/swagger.config';
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
 
-  app.enableCors({
-    origin: process.env.FRONTEND_URL ?? 'http://localhost:3000',
+  const allowedOrigins = (process.env.FRONTEND_URL ?? 'http://localhost:3000')
+    .split(',')
+    .map((origin) => origin.trim());
 
+  app.enableCors({
+    origin: allowedOrigins,
     credentials: true,
   });
 
@@ -21,6 +24,18 @@ async function bootstrap(): Promise<void> {
   );
 
   setupSwagger(app);
+
+  if (
+    !(process.env.SAAT_ALLOWED_HOSTS ?? '').trim() &&
+    !(process.env.SAAT_API_URL ?? '').trim()
+  ) {
+    console.warn(
+      'Warning: neither SAAT_ALLOWED_HOSTS nor SAAT_API_URL is set. ' +
+        'Every SaatMenu integration request (products, categories, checkout) ' +
+        'will fail with 503 until SAAT_ALLOWED_HOSTS lists the trusted SaatMenu ' +
+        'API host(s). See .env.example.',
+    );
+  }
 
   const port = Number(process.env.PORT ?? 3001);
 

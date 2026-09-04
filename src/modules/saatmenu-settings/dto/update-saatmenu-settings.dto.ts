@@ -36,10 +36,12 @@ export class UpdateSaatMenuSettingsDto {
   @MaxLength(4096)
   apiKey?: string;
 
+  // https-only: this URL receives the merchant's Bearer API key on every
+  // catalog/checkout request, so http here would send it in the clear.
   @ValidateIf((_, value) => value !== undefined)
   @Transform(trimText)
   @IsUrl({
-    protocols: ['http', 'https'],
+    protocols: ['https'],
     require_protocol: true,
     require_tld: false,
   })

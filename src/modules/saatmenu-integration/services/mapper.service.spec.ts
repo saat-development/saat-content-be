@@ -42,6 +42,12 @@ describe('MapperService', () => {
 
       expect(result).not.toHaveProperty('category');
     });
+
+    it('maps a null price to undefined instead of fabricating a value', () => {
+      const result = service.mapProductDetail({ ...fullProduct, price: null });
+
+      expect(result.price).toBeUndefined();
+    });
   });
 
   describe('mapProductSummary', () => {
@@ -61,6 +67,12 @@ describe('MapperService', () => {
 
       expect(result).not.toHaveProperty('description');
       expect(result).not.toHaveProperty('category');
+    });
+
+    it('throws rather than defaulting a null price to zero', () => {
+      expect(() =>
+        service.mapProductSummary({ ...fullProduct, price: null }),
+      ).toThrow(/without a price/);
     });
   });
 

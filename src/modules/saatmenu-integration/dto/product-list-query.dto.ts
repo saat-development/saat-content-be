@@ -10,6 +10,7 @@ export class ProductListQueryDto {
   @IsString()
   search?: string;
 
+  /** Category id (see GET /categories), not the display name — two categories may share a name. */
   @IsOptional()
   @IsString()
   category?: string;

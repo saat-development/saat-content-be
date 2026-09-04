@@ -5,6 +5,7 @@ export interface MerchantConfig {
   merchantId: string;
   apiKey: string;
   baseUrl: string;
+  brand?: string;
   webhookUrl?: string;
   returnUrl?: string;
 }
@@ -13,9 +14,15 @@ export interface SaatMenuProduct {
   id: string;
   name: string;
   description?: string;
+  categoryId?: string;
   category?: string;
-  price: number;
+  price: number | null;
   currency: string;
+}
+
+export interface SaatMenuCategory {
+  id: string;
+  name: string;
 }
 
 export interface ProductQuery {

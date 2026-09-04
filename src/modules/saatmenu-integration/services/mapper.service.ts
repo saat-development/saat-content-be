@@ -17,12 +17,19 @@ export class MapperService {
       id: product.id,
       name: product.name,
       description: product.description ?? '',
-      price: product.price,
+      price: product.price ?? undefined,
       currency: product.currency,
     };
   }
 
   mapProductSummary(product: SaatMenuProduct): ProductSummaryDto {
+    if (product.price === null) {
+      // Callers (SaatmenuClientService.getProducts) already omit unpriced
+      // products before mapping; a null price here means that invariant was
+      // violated, so fail loudly instead of fabricating a $0 price.
+      throw new Error(`Cannot summarize product ${product.id} without a price`);
+    }
+
     return {
       id: product.id,
       name: product.name,
