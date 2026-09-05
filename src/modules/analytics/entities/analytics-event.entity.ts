@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { ProjectCode } from '../../../common/enums/project-code.enum';
@@ -9,6 +10,9 @@ import { AnalyticsEventType } from '../../../common/enums/analytics-event-type.e
 import { LanguageCode } from '../../../common/enums/language-code.enum';
 
 @Entity('analytics_events')
+@Index('IDX_analytics_events_project_created', ['project', 'createdAt'])
+@Index('IDX_analytics_events_project_event_type', ['project', 'eventType'])
+@Index('IDX_analytics_events_session_hash', ['sessionHash'])
 export class AnalyticsEvent {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -24,14 +28,6 @@ export class AnalyticsEvent {
 
   @Column({ type: 'enum', enum: LanguageCode, nullable: true })
   language: LanguageCode | null;
-
-  @Column({
-    name: 'product_external_id',
-    type: 'varchar',
-    length: 255,
-    nullable: true,
-  })
-  productExternalId: string | null;
 
   @Column({
     name: 'session_hash',
