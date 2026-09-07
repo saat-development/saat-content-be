@@ -133,6 +133,24 @@ export class SaatmenuSettingsService {
     });
   }
 
+  /**
+   * Persists the outcome of a connection test so the settings-derived
+   * status (surfaced to the admin UI) reflects the real last check instead
+   * of staying stuck at whatever it was set to on the last settings edit.
+   * A no-op, not an error, when no settings row exists for the project yet
+   * (e.g. env-fallback-only configurations in non-production environments).
+   */
+  async recordConnectionCheck(
+    project: ProjectCode,
+    status: ConnectionStatus,
+    checkedAt: Date,
+  ): Promise<void> {
+    await this.saatmenuSettingRepository.update(
+      { project },
+      { latestConnectionStatus: status, lastCheckedAt: checkedAt },
+    );
+  }
+
   async getInternalConfiguration(
     project: ProjectCode,
   ): Promise<InternalSaatMenuConfiguration> {

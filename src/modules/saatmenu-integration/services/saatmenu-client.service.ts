@@ -1,4 +1,5 @@
 import {
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -19,6 +20,7 @@ import {
   MerchantConfig,
 } from '../interfaces/saatmenu.interfaces';
 import { IntegrationMonitoringService } from '../../integration-monitoring/integration-monitoring.service';
+import { HealthResponseDto } from '../../integration-monitoring/dto/health-response.dto';
 
 interface RemoteProductCategory {
   id: string;
@@ -549,6 +551,64 @@ export class SaatmenuClientService {
       });
 
       throw error;
+    }
+  }
+
+  /**
+   * Real, project-scoped connection probe for the admin "Test Connection"
+   * action. Deliberately never throws: any failure (network, timeout,
+   * malformed response, or the base-URL/SSRF validation in fetchFromApi)
+   * is reported back as a DISCONNECTED health result rather than a 5xx, so
+   * the admin UI can render the outcome instead of falling into its
+   * page-level error state.
+   */
+  async testConnection(config: MerchantConfig): Promise<HealthResponseDto> {
+    const startTime = Date.now();
+
+    try {
+      await this.fetchFromApi<unknown>(config, '/product-categories');
+      const responseTimeMs = Date.now() - startTime;
+
+      await this.writeLog({
+        project: config.project,
+        operation: 'TEST_CONNECTION',
+        result: IntegrationResult.SUCCESS,
+        connectionStatus: ConnectionStatus.CONNECTED,
+        httpStatus: 200,
+        responseTimeMs,
+        message: 'Connection test succeeded',
+      });
+
+      return {
+        status: ConnectionStatus.CONNECTED,
+        provider: 'SaatMenu',
+        lastChecked: new Date(),
+        responseTimeMs,
+        message: 'Successfully connected to the configured SaatMenu API',
+      };
+    } catch (error) {
+      const responseTimeMs = Date.now() - startTime;
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      const httpStatus =
+        error instanceof HttpException ? error.getStatus() : 503;
+
+      await this.writeLog({
+        project: config.project,
+        operation: 'TEST_CONNECTION',
+        result: IntegrationResult.FAILURE,
+        connectionStatus: ConnectionStatus.DISCONNECTED,
+        httpStatus,
+        responseTimeMs,
+        message,
+      });
+
+      return {
+        status: ConnectionStatus.DISCONNECTED,
+        provider: 'SaatMenu',
+        lastChecked: new Date(),
+        responseTimeMs,
+        message,
+      };
     }
   }
 

@@ -49,6 +49,7 @@ describe('SaatmenuSettingsService', () => {
     settingRepo = {
       findOne: jest.fn(),
       createQueryBuilder: jest.fn(),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
     };
 
     encrypt = jest.fn((value: string) => `enc(${value})`);
@@ -302,6 +303,38 @@ describe('SaatmenuSettingsService', () => {
       await expect(
         service.getInternalConfiguration(ProjectCode.WATER),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('recordConnectionCheck', () => {
+    it('updates the latest connection status and last checked time for the project', async () => {
+      const checkedAt = new Date('2026-09-01T00:00:00Z');
+
+      await service.recordConnectionCheck(
+        ProjectCode.WATER,
+        ConnectionStatus.CONNECTED,
+        checkedAt,
+      );
+
+      expect(settingRepo.update).toHaveBeenCalledWith(
+        { project: ProjectCode.WATER },
+        {
+          latestConnectionStatus: ConnectionStatus.CONNECTED,
+          lastCheckedAt: checkedAt,
+        },
+      );
+    });
+
+    it('does not throw when no settings row exists for the project', async () => {
+      settingRepo.update.mockResolvedValue({ affected: 0 });
+
+      await expect(
+        service.recordConnectionCheck(
+          ProjectCode.WASH,
+          ConnectionStatus.DISCONNECTED,
+          new Date(),
+        ),
+      ).resolves.toBeUndefined();
     });
   });
 });

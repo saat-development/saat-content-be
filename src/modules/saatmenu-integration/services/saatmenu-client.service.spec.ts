@@ -542,6 +542,58 @@ describe('SaatmenuClientService', () => {
     });
   });
 
+  describe('testConnection', () => {
+    it('reports CONNECTED and logs a success when the probe succeeds', async () => {
+      fetchMock.mockResolvedValue(jsonResponse(remoteCategories));
+
+      const result = await service.testConnection(waterConfig);
+
+      expect(result.status).toBe(ConnectionStatus.CONNECTED);
+      expect(result.provider).toBe('SaatMenu');
+      expect(result.responseTimeMs).toBeGreaterThanOrEqual(0);
+      expect(monitoring.createLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          project: ProjectCode.WATER,
+          operation: 'TEST_CONNECTION',
+          result: IntegrationResult.SUCCESS,
+          connectionStatus: ConnectionStatus.CONNECTED,
+          httpStatus: 200,
+        }),
+      );
+    });
+
+    it('reports DISCONNECTED and logs a failure without throwing when the probe fails', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse({ message: 'nope' }, false, 503),
+      );
+
+      const result = await service.testConnection(waterConfig);
+
+      expect(result.status).toBe(ConnectionStatus.DISCONNECTED);
+      expect(result.message).toContain('503');
+      expect(monitoring.createLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          project: ProjectCode.WATER,
+          operation: 'TEST_CONNECTION',
+          result: IntegrationResult.FAILURE,
+          connectionStatus: ConnectionStatus.DISCONNECTED,
+        }),
+      );
+    });
+
+    it('reports DISCONNECTED when the base URL host is not on the allowlist', async () => {
+      const untrustedConfig = {
+        ...waterConfig,
+        baseUrl: 'https://evil.example.com',
+      };
+
+      const result = await service.testConnection(untrustedConfig);
+
+      expect(result.status).toBe(ConnectionStatus.DISCONNECTED);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getProductDetails', () => {
     it('returns the matching product', async () => {
       mockCatalogEndpoints();
