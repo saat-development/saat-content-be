@@ -19,6 +19,10 @@ export class MapperService {
       description: product.description ?? '',
       price: product.price ?? undefined,
       currency: product.currency,
+      categoryId: product.categoryId,
+      categoryName: product.category,
+      image: product.image,
+      images: product.images,
     };
   }
 
@@ -35,6 +39,9 @@ export class MapperService {
       name: product.name,
       price: product.price,
       currency: product.currency,
+      categoryId: product.categoryId,
+      categoryName: product.category,
+      image: product.image,
     };
   }
 

@@ -33,6 +33,14 @@ interface RemoteProductVariant {
   price: number | null;
 }
 
+interface RemoteProductImage {
+  id: string;
+  productId: string;
+  url: string;
+  isPrimary?: boolean;
+  sortOrder?: number;
+}
+
 interface RemoteProduct {
   id: string;
   name: string;
@@ -432,26 +440,75 @@ export class SaatmenuClientService {
     return minPriceByProductId;
   }
 
+  /**
+   * Images are cosmetic display data only, same as categories — a
+   * /product-images failure must not take down product listing. Falls back
+   * to an empty map and logs instead.
+   */
+  private async fetchImageMap(
+    config: MerchantConfig,
+  ): Promise<Map<string, RemoteProductImage[]>> {
+    try {
+      const images = await this.fetchFromApi<RemoteProductImage[]>(
+        config,
+        '/product-images',
+      );
+
+      const imagesByProductId = new Map<string, RemoteProductImage[]>();
+
+      for (const image of images) {
+        const existing = imagesByProductId.get(image.productId);
+
+        if (existing) {
+          existing.push(image);
+        } else {
+          imagesByProductId.set(image.productId, [image]);
+        }
+      }
+
+      for (const productImages of imagesByProductId.values()) {
+        productImages.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+      }
+
+      return imagesByProductId;
+    } catch (error) {
+      this.logger.warn(
+        `Failed to fetch SaatMenu product images; continuing without images: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
+
+      return new Map();
+    }
+  }
+
   /** Full catalog + lookups, for the id-search paths (detail, checkout). Bounded by fetchAllProducts. */
   private async fetchCatalog(config: MerchantConfig): Promise<{
     products: RemoteProduct[];
     categoriesById: Map<string, string>;
     minPriceByProductId: Map<string, number>;
+    imagesByProductId: Map<string, RemoteProductImage[]>;
   }> {
-    const [products, categoriesById, minPriceByProductId] = await Promise.all([
-      this.fetchAllProducts(config),
-      this.fetchCategoryMap(config),
-      this.fetchMinPriceMap(config),
-    ]);
+    const [products, categoriesById, minPriceByProductId, imagesByProductId] =
+      await Promise.all([
+        this.fetchAllProducts(config),
+        this.fetchCategoryMap(config),
+        this.fetchMinPriceMap(config),
+        this.fetchImageMap(config),
+      ]);
 
-    return { products, categoriesById, minPriceByProductId };
+    return { products, categoriesById, minPriceByProductId, imagesByProductId };
   }
 
   private toSaatMenuProduct(
     product: RemoteProduct,
     categoriesById: Map<string, string>,
     minPriceByProductId: Map<string, number>,
+    imagesByProductId: Map<string, RemoteProductImage[]>,
   ): SaatMenuProduct {
+    const images = imagesByProductId.get(product.id) ?? [];
+    const primaryImage = images.find((image) => image.isPrimary) ?? images[0];
+
     return {
       id: product.id,
       name: product.name,
@@ -462,6 +519,8 @@ export class SaatmenuClientService {
         : undefined,
       price: minPriceByProductId.get(product.id) ?? null,
       currency: DEFAULT_CURRENCY,
+      image: primaryImage?.url,
+      images: images.map((image) => image.url),
     };
   }
 
@@ -492,12 +551,21 @@ export class SaatmenuClientService {
       // pagination — has to happen over the whole (bounded) catalog rather
       // than a single upstream page; slicing an upstream page first would
       // make pages sparse and `total` overcount unsellable products.
-      const { products, categoriesById, minPriceByProductId } =
-        await this.fetchCatalog(config);
+      const {
+        products,
+        categoriesById,
+        minPriceByProductId,
+        imagesByProductId,
+      } = await this.fetchCatalog(config);
 
       let mapped = products
         .map((product) =>
-          this.toSaatMenuProduct(product, categoriesById, minPriceByProductId),
+          this.toSaatMenuProduct(
+            product,
+            categoriesById,
+            minPriceByProductId,
+            imagesByProductId,
+          ),
         )
         .filter((product) => this.isSaleable(product));
 
@@ -641,8 +709,12 @@ export class SaatmenuClientService {
         `Getting details for product ${productId} for merchant: ${config.merchantId}`,
       );
 
-      const { products, categoriesById, minPriceByProductId } =
-        await this.fetchCatalog(config);
+      const {
+        products,
+        categoriesById,
+        minPriceByProductId,
+        imagesByProductId,
+      } = await this.fetchCatalog(config);
 
       const product = products.find((item) => item.id === productId);
 
@@ -656,6 +728,7 @@ export class SaatmenuClientService {
         product,
         categoriesById,
         minPriceByProductId,
+        imagesByProductId,
       );
 
       await this.writeLog({

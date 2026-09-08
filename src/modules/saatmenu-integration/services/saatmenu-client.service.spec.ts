@@ -52,6 +52,16 @@ describe('SaatmenuClientService', () => {
     { id: 'VAR_2', productId: 'PRODUCT_002', price: 30 },
   ];
 
+  const remoteImages = [
+    {
+      id: 'IMG_1',
+      productId: 'PRODUCT_001',
+      url: 'https://cdn.saatmenu.com/water-filter.jpg',
+      isPrimary: true,
+      sortOrder: 0,
+    },
+  ];
+
   function jsonResponse(body: unknown, ok = true, status = 200) {
     return {
       ok,
@@ -76,6 +86,10 @@ describe('SaatmenuClientService', () => {
 
       if (path.endsWith('/product-variants')) {
         return Promise.resolve(jsonResponse(remoteVariants));
+      }
+
+      if (path.endsWith('/product-images')) {
+        return Promise.resolve(jsonResponse(remoteImages));
       }
 
       return Promise.resolve(
@@ -119,6 +133,8 @@ describe('SaatmenuClientService', () => {
           category: 'Filter',
           price: 120,
           currency: 'USD',
+          image: 'https://cdn.saatmenu.com/water-filter.jpg',
+          images: ['https://cdn.saatmenu.com/water-filter.jpg'],
         },
         {
           id: 'PRODUCT_002',
@@ -129,6 +145,8 @@ describe('SaatmenuClientService', () => {
           category: 'Replacement Part',
           price: 30,
           currency: 'USD',
+          image: undefined,
+          images: [],
         },
       ]);
       expect(total).toBe(2);

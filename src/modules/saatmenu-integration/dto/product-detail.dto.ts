@@ -3,6 +3,9 @@ export class ProductDetailsDto {
   name!: string;
   description?: string;
   price?: number;
-  imageUrl?: string;
   currency?: string;
+  categoryId?: string;
+  categoryName?: string;
+  image?: string;
+  images?: string[];
 }

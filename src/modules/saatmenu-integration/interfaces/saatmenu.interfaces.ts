@@ -18,6 +18,8 @@ export interface SaatMenuProduct {
   category?: string;
   price: number | null;
   currency: string;
+  image?: string;
+  images?: string[];
 }
 
 export interface SaatMenuCategory {

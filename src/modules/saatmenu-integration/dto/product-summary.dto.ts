@@ -3,4 +3,7 @@ export class ProductSummaryDto {
   name!: string;
   price!: number;
   currency!: string;
+  categoryId?: string;
+  categoryName?: string;
+  image?: string;
 }

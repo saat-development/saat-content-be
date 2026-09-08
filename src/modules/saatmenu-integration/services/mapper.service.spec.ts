@@ -7,9 +7,15 @@ describe('MapperService', () => {
     id: 'PRODUCT_001',
     name: 'Water Filter',
     description: 'A filter',
+    categoryId: 'CAT_FILTER',
     category: 'Filter',
     price: 120,
     currency: 'USD',
+    image: 'https://cdn.example.com/water-filter.jpg',
+    images: [
+      'https://cdn.example.com/water-filter.jpg',
+      'https://cdn.example.com/water-filter-2.jpg',
+    ],
   };
 
   beforeEach(() => {
@@ -26,6 +32,13 @@ describe('MapperService', () => {
         description: 'A filter',
         price: 120,
         currency: 'USD',
+        categoryId: 'CAT_FILTER',
+        categoryName: 'Filter',
+        image: 'https://cdn.example.com/water-filter.jpg',
+        images: [
+          'https://cdn.example.com/water-filter.jpg',
+          'https://cdn.example.com/water-filter-2.jpg',
+        ],
       });
     });
 
@@ -37,10 +50,11 @@ describe('MapperService', () => {
       expect(result.description).toBe('');
     });
 
-    it('drops category from the mapped detail', () => {
+    it('maps the category display name to categoryName, not category', () => {
       const result = service.mapProductDetail(fullProduct);
 
       expect(result).not.toHaveProperty('category');
+      expect(result.categoryName).toBe('Filter');
     });
 
     it('maps a null price to undefined instead of fabricating a value', () => {
@@ -59,14 +73,18 @@ describe('MapperService', () => {
         name: 'Water Filter',
         price: 120,
         currency: 'USD',
+        categoryId: 'CAT_FILTER',
+        categoryName: 'Filter',
+        image: 'https://cdn.example.com/water-filter.jpg',
       });
     });
 
-    it('omits description and category even when present', () => {
+    it('omits description, category, and the images gallery even when present', () => {
       const result = service.mapProductSummary(fullProduct);
 
       expect(result).not.toHaveProperty('description');
       expect(result).not.toHaveProperty('category');
+      expect(result).not.toHaveProperty('images');
     });
 
     it('throws rather than defaulting a null price to zero', () => {
