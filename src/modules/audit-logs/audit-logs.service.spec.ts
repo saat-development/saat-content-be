@@ -289,5 +289,115 @@ describe('AuditLogsService', () => {
 
       expect(result.data[0].actor).toBeNull();
     });
+
+    it('filters for logs with no project when project is GLOBAL', async () => {
+      const queryBuilder = setupQueryBuilder([[], 0]);
+
+      await service.findAll({ project: 'GLOBAL' });
+
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        'audit.project IS NULL',
+      );
+      expect(queryBuilder.andWhere).not.toHaveBeenCalledWith(
+        expect.stringContaining('audit.project = '),
+        expect.anything(),
+      );
+    });
+  });
+
+  describe('exportCsv', () => {
+    function setupExportQueryBuilder(logs: unknown[]) {
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        select: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue(logs),
+      };
+      repo.createQueryBuilder.mockReturnValue(queryBuilder);
+      return queryBuilder;
+    }
+
+    it('caps the export at the max row count', async () => {
+      const queryBuilder = setupExportQueryBuilder([]);
+
+      await service.exportCsv({});
+
+      expect(queryBuilder.take).toHaveBeenCalledWith(5000);
+    });
+
+    it('reuses the same filters as findAll, including GLOBAL', async () => {
+      const queryBuilder = setupExportQueryBuilder([]);
+
+      await service.exportCsv({
+        project: 'GLOBAL',
+        action: 'LOGIN',
+        entityType: 'USER',
+      });
+
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        'audit.project IS NULL',
+      );
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        'audit.action = :action',
+        { action: 'LOGIN' },
+      );
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith(
+        'audit.entityType = :entityType',
+        { entityType: 'USER' },
+      );
+    });
+
+    it('produces a CSV with a header row and one row per log', async () => {
+      setupExportQueryBuilder([{ ...baseLog }]);
+
+      const result = await service.exportCsv({});
+
+      expect(result.contentType).toBe('text/csv');
+      expect(result.filename).toMatch(
+        /^activity-logs-export-\d{4}-\d{2}-\d{2}\.csv$/,
+      );
+
+      const lines = result.data.split('\n');
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toBe(
+        '"Time","Admin Name","Admin Email","Project","Action","Entity Type","Entity ID","Details","IP Address","User Agent"',
+      );
+      expect(lines[1]).toContain('"Jane Doe"');
+      expect(lines[1]).toContain('"jane@example.com"');
+      expect(lines[1]).toContain('"WATER"');
+      expect(lines[1]).toContain('"SECTION_UPDATED"');
+    });
+
+    it('labels a null actor as System and a null project as Global', async () => {
+      setupExportQueryBuilder([{ ...baseLog, actor: null, project: null }]);
+
+      const result = await service.exportCsv({});
+      const [, row] = result.data.split('\n');
+
+      expect(row).toContain('"System"');
+      expect(row).toContain('"Global"');
+    });
+
+    it('neutralizes a formula-injection payload in a text field', async () => {
+      setupExportQueryBuilder([{ ...baseLog, description: '=cmd|calc!A1' }]);
+
+      const result = await service.exportCsv({});
+      const [, row] = result.data.split('\n');
+
+      expect(row).toContain('"\'=cmd|calc!A1"');
+    });
+
+    it('throws BadRequestException when fromDate is after toDate', async () => {
+      await expect(
+        service.exportCsv({
+          fromDate: '2026-09-01T00:00:00Z',
+          toDate: '2026-08-01T00:00:00Z',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(repo.createQueryBuilder).not.toHaveBeenCalled();
+    });
   });
 });

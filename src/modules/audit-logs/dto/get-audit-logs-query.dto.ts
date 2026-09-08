@@ -1,7 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
   IsDateString,
-  IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -21,6 +21,14 @@ function trimOptionalText({ value }: { value: unknown }): unknown {
   const trimmedValue = value.trim();
   return trimmedValue || undefined;
 }
+
+export const AUDIT_LOG_GLOBAL_PROJECT = 'GLOBAL' as const;
+export type AuditLogProjectFilter =
+  ProjectCode | typeof AUDIT_LOG_GLOBAL_PROJECT;
+export const AUDIT_LOG_PROJECT_FILTER_VALUES = [
+  ...Object.values(ProjectCode),
+  AUDIT_LOG_GLOBAL_PROJECT,
+];
 
 export class GetAuditLogsQueryDto {
   @ApiPropertyOptional({ default: 1, minimum: 1 })
@@ -43,10 +51,10 @@ export class GetAuditLogsQueryDto {
   @IsUUID()
   actorUserId?: string;
 
-  @ApiPropertyOptional({ enum: ProjectCode })
+  @ApiPropertyOptional({ enum: AUDIT_LOG_PROJECT_FILTER_VALUES })
   @IsOptional()
-  @IsEnum(ProjectCode)
-  project?: ProjectCode;
+  @IsIn(AUDIT_LOG_PROJECT_FILTER_VALUES)
+  project?: AuditLogProjectFilter;
 
   @ApiPropertyOptional({ example: 'SECTION_UPDATED' })
   @IsOptional()

@@ -1,13 +1,30 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, Repository, SelectQueryBuilder } from 'typeorm';
 import { AuditLog } from './entities/audit-log.entity';
-import { GetAuditLogsQueryDto } from './dto/get-audit-logs-query.dto';
+import {
+  AUDIT_LOG_GLOBAL_PROJECT,
+  GetAuditLogsQueryDto,
+} from './dto/get-audit-logs-query.dto';
+import { ExportAuditLogsQueryDto } from './dto/export-audit-logs-query.dto';
 import {
   AuditLogResponseDto,
   PaginatedAuditLogsResponseDto,
 } from './dto/audit-log-response.dto';
 import { CreateAuditLogInput } from './interfaces/create-audit-log.interface';
+
+type AuditLogFilters = Pick<
+  ExportAuditLogsQueryDto,
+  'actorUserId' | 'project' | 'action' | 'entityType' | 'fromDate' | 'toDate'
+>;
+
+const AUDIT_LOG_EXPORT_MAX_ROWS = 5000;
+
+export interface AuditLogExportResult {
+  filename: string;
+  contentType: string;
+  data: string;
+}
 
 @Injectable()
 export class AuditLogsService {
@@ -22,7 +39,43 @@ export class AuditLogsService {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
 
-    this.validateDateRange(query.fromDate, query.toDate);
+    const queryBuilder = this.buildFilteredQuery(query);
+
+    queryBuilder.skip((page - 1) * limit).take(limit);
+
+    const [logs, total] = await queryBuilder.getManyAndCount();
+
+    return {
+      data: logs.map((log) => this.toResponse(log)),
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  async exportCsv(
+    query: ExportAuditLogsQueryDto,
+  ): Promise<AuditLogExportResult> {
+    const queryBuilder = this.buildFilteredQuery(query).take(
+      AUDIT_LOG_EXPORT_MAX_ROWS,
+    );
+
+    const logs = await queryBuilder.getMany();
+
+    return {
+      filename: `activity-logs-export-${new Date().toISOString().slice(0, 10)}.csv`,
+      contentType: 'text/csv',
+      data: this.generateCsv(logs),
+    };
+  }
+
+  private buildFilteredQuery(
+    filters: AuditLogFilters,
+  ): SelectQueryBuilder<AuditLog> {
+    this.validateDateRange(filters.fromDate, filters.toDate);
 
     const queryBuilder = this.auditLogRepository
       .createQueryBuilder('audit')
@@ -44,59 +97,101 @@ export class AuditLogsService {
         'actor.email',
       ]);
 
-    if (query.actorUserId) {
+    if (filters.actorUserId) {
       queryBuilder.andWhere('audit.actorUserId = :actorUserId', {
-        actorUserId: query.actorUserId,
+        actorUserId: filters.actorUserId,
       });
     }
 
-    if (query.project) {
+    if (filters.project === AUDIT_LOG_GLOBAL_PROJECT) {
+      queryBuilder.andWhere('audit.project IS NULL');
+    } else if (filters.project) {
       queryBuilder.andWhere('audit.project = :project', {
-        project: query.project,
+        project: filters.project,
       });
     }
 
-    if (query.action) {
+    if (filters.action) {
       queryBuilder.andWhere('audit.action = :action', {
-        action: query.action,
+        action: filters.action,
       });
     }
 
-    if (query.entityType) {
+    if (filters.entityType) {
       queryBuilder.andWhere('audit.entityType = :entityType', {
-        entityType: query.entityType,
+        entityType: filters.entityType,
       });
     }
 
-    if (query.fromDate) {
+    if (filters.fromDate) {
       queryBuilder.andWhere('audit.createdAt >= :fromDate', {
-        fromDate: new Date(query.fromDate),
+        fromDate: new Date(filters.fromDate),
       });
     }
 
-    if (query.toDate) {
+    if (filters.toDate) {
       queryBuilder.andWhere('audit.createdAt <= :toDate', {
-        toDate: new Date(query.toDate),
+        toDate: new Date(filters.toDate),
       });
     }
 
-    queryBuilder
+    return queryBuilder
       .orderBy('audit.createdAt', 'DESC')
-      .addOrderBy('audit.id', 'DESC')
-      .skip((page - 1) * limit)
-      .take(limit);
+      .addOrderBy('audit.id', 'DESC');
+  }
 
-    const [logs, total] = await queryBuilder.getManyAndCount();
-
-    return {
-      data: logs.map((log) => this.toResponse(log)),
-      meta: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
+  private generateCsv(logs: AuditLog[]): string {
+    const csvField = (value: string | number | null | undefined): string => {
+      const raw = String(value ?? '');
+      let start = 0;
+      while (start < raw.length) {
+        const character = raw[start];
+        if (raw.charCodeAt(start) > 0x1f && character.trim() !== '') {
+          break;
+        }
+        start += 1;
+      }
+      const text = raw.slice(start);
+      const safeText = /^[=+\-@]/.test(text) ? `'${raw}` : raw;
+      return `"${safeText.replaceAll('"', '""')}"`;
     };
+    const csvRow = (
+      ...values: Array<string | number | null | undefined>
+    ): string => values.map(csvField).join(',');
+
+    const rows: string[] = [
+      csvRow(
+        'Time',
+        'Admin Name',
+        'Admin Email',
+        'Project',
+        'Action',
+        'Entity Type',
+        'Entity ID',
+        'Details',
+        'IP Address',
+        'User Agent',
+      ),
+    ];
+
+    for (const log of logs) {
+      rows.push(
+        csvRow(
+          log.createdAt.toISOString(),
+          log.actor?.fullName ?? 'System',
+          log.actor?.email ?? '',
+          log.project ?? 'Global',
+          log.action,
+          log.entityType,
+          log.entityId,
+          log.description,
+          log.ipAddress,
+          log.userAgent,
+        ),
+      );
+    }
+
+    return rows.join('\n');
   }
 
   async record(
