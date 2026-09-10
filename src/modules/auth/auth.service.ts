@@ -52,6 +52,10 @@ export class AuthService {
         refreshRepository,
       );
 
+      await manager
+        .getRepository(User)
+        .update(user.id, { lastLoginAt: new Date() });
+
       await this.auditLogsService.record(
         {
           actorUserId: user.id,

@@ -39,6 +39,25 @@ export class User {
   @Column({ name: 'last_login_at', type: 'timestamp', nullable: true })
   lastLoginAt: Date | null;
 
+  @Column({
+    name: 'avatar_storage_key',
+    type: 'varchar',
+    length: 500,
+    nullable: true,
+  })
+  avatarStorageKey: string | null;
+
+  @Column({
+    name: 'avatar_mime_type',
+    type: 'varchar',
+    length: 150,
+    nullable: true,
+  })
+  avatarMimeType: string | null;
+
+  @Column({ name: 'avatar_file_size_bytes', type: 'bigint', nullable: true })
+  avatarFileSizeBytes: string | null;
+
   @OneToMany(() => RefreshToken, (token) => token.user)
   refreshTokens: RefreshToken[];
 

@@ -125,6 +125,9 @@ describe('AuthService', () => {
         expect.objectContaining({ action: 'LOGIN', entityType: 'USER' }),
         expect.anything(),
       );
+      expect(managerUserRepo.update).toHaveBeenCalledWith('user-1', {
+        lastLoginAt: expect.any(Date),
+      });
     });
 
     it('rejects when the user does not exist', async () => {
