@@ -2,11 +2,13 @@ import { Injectable } from '@nestjs/common';
 import {
   SaatMenuProduct,
   SaatMenuCheckoutResponse,
+  SaatMenuInvoice,
   SaatMenuPaymentResult,
 } from '../interfaces/saatmenu.interfaces';
 
 import { ProductDetailsDto } from '../dto/product-detail.dto';
 import { CheckoutResponseDto } from '../dto/checkout-response.dto';
+import { InvoiceDto } from '../dto/invoice.dto';
 import { PaymentResultDto } from '../dto/payment-result.dto';
 import { ProductSummaryDto } from '../dto/product-summary.dto';
 
@@ -50,6 +52,21 @@ export class MapperService {
       checkoutUrl: response.checkoutUrl,
       sessionId: response.sessionId,
       status: response.status,
+    };
+  }
+
+  mapInvoice(invoice: SaatMenuInvoice): InvoiceDto {
+    return {
+      orderId: invoice.orderId,
+      customerName: invoice.customerName,
+      customerPhone: invoice.customerPhone,
+      items: invoice.items.map((item) => ({
+        productId: item.productId,
+        quantity: item.quantity,
+        lineTotal: item.lineTotal,
+      })),
+      total: invoice.total,
+      currency: invoice.currency,
     };
   }
 

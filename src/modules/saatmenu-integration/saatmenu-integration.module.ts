@@ -4,6 +4,7 @@ import { SaatmenuIntegrationController } from './saatmenu-integration.controller
 import { AdminSaatmenuIntegrationController } from './admin-saatmenu-integration.controller';
 import { ProductService } from './services/product.service';
 import { CheckoutService } from './services/checkout.service';
+import { OrderService } from './services/order.service';
 import { MapperService } from './services/mapper.service';
 import { MerchantResolverService } from './services/merchant-resolver.service';
 import { SaatmenuClientService } from './services/saatmenu-client.service';
@@ -23,6 +24,7 @@ import { SaatmenuSettingsModule } from '../saatmenu-settings/saatmenu-settings.m
     SaatmenuIntegrationService,
     ProductService,
     CheckoutService,
+    OrderService,
     MapperService,
     MerchantResolverService,
     SaatmenuClientService,

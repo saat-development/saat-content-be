@@ -15,6 +15,8 @@ import {
   SaatMenuCategory,
   SaatMenuCheckoutRequest,
   SaatMenuCheckoutResponse,
+  SaatMenuOrderRequest,
+  SaatMenuInvoice,
   SaatMenuPaymentResult,
   SaatMenuWebhookEvent,
   MerchantConfig,
@@ -48,6 +50,20 @@ interface RemoteProduct {
   categoryId?: string | null;
 }
 
+interface RemoteOrderResponse {
+  invoice: {
+    orderId: string;
+    customerName: string;
+    customerPhone: string;
+    items: Array<{
+      productVariantId: string;
+      quantity: number;
+      lineTotal: number;
+    }>;
+    total: number;
+  };
+}
+
 interface RemoteProductPage {
   data: RemoteProduct[];
   total: number;
@@ -76,6 +92,42 @@ export class SaatmenuClientService {
   ) {}
 
   private readonly logger = new Logger(SaatmenuClientService.name);
+
+  /**
+   * In-memory replay cache for placeOrder: maps an idempotencyKey to the
+   * variant/price it was resolved against on first use, so a retry of that
+   * same key skips re-validating current availability and goes straight to
+   * /orders/merchant — see placeOrder for why that matters. Capped to bound
+   * memory; this is a single-process best-effort cache, not a durable store,
+   * so a restart or multi-instance deployment loses it (an in-flight retry
+   * would then fall back to a fresh availability check, same as before this
+   * cache existed).
+   */
+  private readonly resolvedOrderAttempts = new Map<
+    string,
+    { productId: string; variantId: string; unitPrice: number }
+  >();
+  private static readonly MAX_RESOLVED_ORDER_ATTEMPTS = 10_000;
+
+  private rememberResolvedOrderAttempt(
+    idempotencyKey: string,
+    attempt: { productId: string; variantId: string; unitPrice: number },
+  ): void {
+    if (
+      this.resolvedOrderAttempts.size >=
+      SaatmenuClientService.MAX_RESOLVED_ORDER_ATTEMPTS
+    ) {
+      const oldestKey: string | undefined = Array.from(
+        this.resolvedOrderAttempts.keys(),
+      )[0];
+
+      if (oldestKey !== undefined) {
+        this.resolvedOrderAttempts.delete(oldestKey);
+      }
+    }
+
+    this.resolvedOrderAttempts.set(idempotencyKey, attempt);
+  }
 
   private async writeLog(
     data: Parameters<IntegrationMonitoringService['createLog']>[0],
@@ -241,6 +293,7 @@ export class SaatmenuClientService {
     config: MerchantConfig,
     path: string,
     searchParams?: Record<string, string>,
+    body?: unknown,
   ): Promise<T> {
     const { url: base, pinnedAddresses } = await this.resolveSafeBaseUrl(
       config.baseUrl,
@@ -251,7 +304,9 @@ export class SaatmenuClientService {
       url.searchParams.set(key, value);
     }
 
-    if (config.brand && !url.searchParams.has('brand')) {
+    // Only GET catalog reads take a `brand` query override — a POST body
+    // (e.g. placing an order) has no such param, so leave those alone.
+    if (config.brand && body === undefined && !url.searchParams.has('brand')) {
       url.searchParams.set('brand', config.brand);
     }
 
@@ -287,7 +342,14 @@ export class SaatmenuClientService {
 
       try {
         response = await fetch(url, {
-          headers: { Authorization: `Bearer ${config.apiKey}` },
+          method: body === undefined ? 'GET' : 'POST',
+          headers: {
+            Authorization: `Bearer ${config.apiKey}`,
+            ...(body === undefined
+              ? {}
+              : { 'Content-Type': 'application/json' }),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
           // Never auto-follow redirects: an upstream redirect response
           // would otherwise resend the Bearer API key to whatever host it
           // names.
@@ -804,6 +866,155 @@ export class SaatmenuClientService {
       await this.writeLog({
         project: config.project,
         operation: 'CHECKOUT',
+        result: IntegrationResult.FAILURE,
+        connectionStatus:
+          error instanceof NotFoundException
+            ? ConnectionStatus.CONNECTED
+            : ConnectionStatus.DISCONNECTED,
+        httpStatus: error instanceof NotFoundException ? 404 : 500,
+        responseTimeMs: Date.now() - startTime,
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+
+      throw error;
+    }
+  }
+
+  /**
+   * Places a real order against SaatMenu's `/orders/merchant` endpoint.
+   * saatwash-fe has no cart/variant picker, so this always orders the
+   * product's cheapest (default) variant on the customer's behalf.
+   */
+  async placeOrder(
+    config: MerchantConfig,
+    request: SaatMenuOrderRequest,
+  ): Promise<SaatMenuInvoice> {
+    const startTime = Date.now();
+
+    try {
+      this.logger.log(
+        `Placing order for product ${request.productId} for merchant: ${config.merchantId}`,
+      );
+
+      // A retry of the SAME idempotencyKey must reach /orders/merchant even
+      // if the product has since sold out or been removed — otherwise a
+      // committed-but-lost-response order can never be recovered by the
+      // client, because our own fresh availability check would 404 it
+      // before SaatMenu's idempotency on the key ever gets a chance to
+      // return the original invoice. So the variant resolved for a key is
+      // cached and replayed on any later attempt with that same key,
+      // instead of re-validating current availability.
+      const cachedAttempt = this.resolvedOrderAttempts.get(
+        request.idempotencyKey,
+      );
+      let variantId: string;
+      let unitPrice: number;
+
+      if (cachedAttempt && cachedAttempt.productId === request.productId) {
+        variantId = cachedAttempt.variantId;
+        unitPrice = cachedAttempt.unitPrice;
+      } else {
+        const { products, minPriceByProductId } =
+          await this.fetchCatalog(config);
+        const product = products.find((item) => item.id === request.productId);
+
+        if (!product || !minPriceByProductId.has(product.id)) {
+          throw new NotFoundException(
+            `Product ${request.productId} not found for merchant: ${config.merchantId}`,
+          );
+        }
+
+        const variants = await this.fetchFromApi<RemoteProductVariant[]>(
+          config,
+          '/product-variants',
+        );
+
+        const cheapestVariant = variants
+          .filter(
+            (variant) =>
+              variant.productId === product.id && variant.price != null,
+          )
+          .reduce<RemoteProductVariant | null>((min, variant) => {
+            if (
+              min === null ||
+              (variant.price as number) < (min.price as number)
+            ) {
+              return variant;
+            }
+
+            return min;
+          }, null);
+
+        if (!cheapestVariant) {
+          throw new NotFoundException(
+            `Product ${request.productId} has no orderable variant for merchant: ${config.merchantId}`,
+          );
+        }
+
+        variantId = cheapestVariant.id;
+        unitPrice = cheapestVariant.price!;
+        this.rememberResolvedOrderAttempt(request.idempotencyKey, {
+          productId: request.productId,
+          variantId,
+          unitPrice,
+        });
+      }
+
+      const orderResponse = await this.fetchFromApi<RemoteOrderResponse>(
+        config,
+        '/orders/merchant',
+        undefined,
+        {
+          customerName: request.customerName,
+          customerPhone: request.customerPhone,
+          items: [
+            {
+              productVariantId: variantId,
+              quantity: request.quantity,
+            },
+          ],
+          // Forwarded unchanged from the caller, not regenerated here: a
+          // client retrying the same logical order (lost response, timeout)
+          // must resend the same key so SaatMenu's own idempotency on it
+          // returns the original order instead of committing a duplicate.
+          idempotencyKey: request.idempotencyKey,
+        },
+      );
+
+      const lineTotal =
+        orderResponse.invoice.items[0]?.lineTotal ??
+        unitPrice * request.quantity;
+
+      const invoice: SaatMenuInvoice = {
+        orderId: orderResponse.invoice.orderId,
+        customerName: orderResponse.invoice.customerName,
+        customerPhone: orderResponse.invoice.customerPhone,
+        items: [
+          {
+            productId: request.productId,
+            quantity: request.quantity,
+            lineTotal,
+          },
+        ],
+        total: orderResponse.invoice.total,
+        currency: DEFAULT_CURRENCY,
+      };
+
+      await this.writeLog({
+        project: config.project,
+        operation: 'PLACE_ORDER',
+        result: IntegrationResult.SUCCESS,
+        connectionStatus: ConnectionStatus.CONNECTED,
+        httpStatus: 200,
+        responseTimeMs: Date.now() - startTime,
+        message: `Order ${invoice.orderId} placed for product ${request.productId}`,
+      });
+
+      return invoice;
+    } catch (error) {
+      await this.writeLog({
+        project: config.project,
+        operation: 'PLACE_ORDER',
         result: IntegrationResult.FAILURE,
         connectionStatus:
           error instanceof NotFoundException

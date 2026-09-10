@@ -2,6 +2,7 @@ import { ProjectCode } from '../../common/enums/project-code.enum';
 import { SaatmenuIntegrationService } from './saatmenu-integration.service';
 import { ProductService } from './services/product.service';
 import { CheckoutService } from './services/checkout.service';
+import { OrderService } from './services/order.service';
 import { PaymentCallbackService } from './services/payment-callback.service';
 import { WebhookHandlerService } from './services/webhook-handler.service';
 
@@ -13,6 +14,7 @@ describe('SaatmenuIntegrationService', () => {
     getProductDetail: jest.Mock;
   };
   let checkoutService: { checkout: jest.Mock };
+  let orderService: { placeOrder: jest.Mock };
   let paymentCallbackService: { handlePaymentCallback: jest.Mock };
   let webhookHandlerService: { handleWebhook: jest.Mock };
 
@@ -27,6 +29,9 @@ describe('SaatmenuIntegrationService', () => {
     checkoutService = {
       checkout: jest.fn().mockResolvedValue({ status: 'PENDING' }),
     };
+    orderService = {
+      placeOrder: jest.fn().mockResolvedValue({ orderId: 'ORDER_001' }),
+    };
     paymentCallbackService = {
       handlePaymentCallback: jest.fn().mockResolvedValue({ status: 'SUCCESS' }),
     };
@@ -37,6 +42,7 @@ describe('SaatmenuIntegrationService', () => {
     service = new SaatmenuIntegrationService(
       productService as unknown as ProductService,
       checkoutService as unknown as CheckoutService,
+      orderService as unknown as OrderService,
       paymentCallbackService as unknown as PaymentCallbackService,
       webhookHandlerService as unknown as WebhookHandlerService,
     );

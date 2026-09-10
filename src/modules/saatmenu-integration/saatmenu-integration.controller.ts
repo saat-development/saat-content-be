@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { SaatmenuIntegrationService } from './saatmenu-integration.service';
 import { CheckoutRequestDto } from './dto/checkout-request.dto';
+import { OrderRequestDto } from './dto/order-request.dto';
 import { PaymentCallbackDto } from './dto/payment-callback.dto';
 import { CategoryListQueryDto } from './dto/category-list-query.dto';
 import { ProductDetailQueryDto } from './dto/product-detail-query.dto';
@@ -45,6 +46,11 @@ export class SaatmenuIntegrationController {
   @Post('checkout')
   checkout(@Body() requestDto: CheckoutRequestDto) {
     return this.saatmenuIntegrationService.checkout(requestDto);
+  }
+
+  @Post('orders')
+  placeOrder(@Body() requestDto: OrderRequestDto) {
+    return this.saatmenuIntegrationService.placeOrder(requestDto);
   }
 
   @Post('payment-result')

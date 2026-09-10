@@ -51,6 +51,30 @@ export interface SaatMenuCheckoutResponse {
   status: string;
 }
 
+export interface SaatMenuOrderRequest {
+  project: ProjectCode;
+  productId: string;
+  quantity: number;
+  customerName: string;
+  customerPhone: string;
+  idempotencyKey: string;
+}
+
+export interface SaatMenuOrderItem {
+  productId: string;
+  quantity: number;
+  lineTotal: number;
+}
+
+export interface SaatMenuInvoice {
+  orderId: string;
+  customerName: string;
+  customerPhone: string;
+  items: SaatMenuOrderItem[];
+  total: number;
+  currency: string;
+}
+
 export interface SaatMenuPaymentResult {
   status: string;
   message?: string;

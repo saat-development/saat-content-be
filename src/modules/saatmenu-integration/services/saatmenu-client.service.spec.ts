@@ -92,6 +92,22 @@ describe('SaatmenuClientService', () => {
         return Promise.resolve(jsonResponse(remoteImages));
       }
 
+      if (path.endsWith('/orders/merchant')) {
+        return Promise.resolve(
+          jsonResponse({
+            invoice: {
+              orderId: 'ORDER_001',
+              customerName: 'Sok Dara',
+              customerPhone: '+855 12 345 678',
+              items: [
+                { productVariantId: 'VAR_1', quantity: 2, lineTotal: 240 },
+              ],
+              total: 240,
+            },
+          }),
+        );
+      }
+
       return Promise.resolve(
         jsonResponse({ message: 'not found' }, false, 404),
       );
@@ -760,6 +776,258 @@ describe('SaatmenuClientService', () => {
           httpStatus: 500,
         }),
       );
+    });
+  });
+
+  describe('placeOrder', () => {
+    const orderRequest = {
+      project: ProjectCode.WATER,
+      productId: 'PRODUCT_001',
+      quantity: 2,
+      customerName: 'Sok Dara',
+      customerPhone: '+855 12 345 678',
+      idempotencyKey: '11111111-1111-4111-8111-111111111111',
+    };
+
+    it("places an order against the product's cheapest variant and returns the invoice", async () => {
+      mockCatalogEndpoints();
+
+      const invoice = await service.placeOrder(waterConfig, orderRequest);
+
+      expect(invoice).toEqual({
+        orderId: 'ORDER_001',
+        customerName: 'Sok Dara',
+        customerPhone: '+855 12 345 678',
+        items: [{ productId: 'PRODUCT_001', quantity: 2, lineTotal: 240 }],
+        total: 240,
+        currency: 'USD',
+      });
+      expect(monitoring.createLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'PLACE_ORDER',
+          result: IntegrationResult.SUCCESS,
+          connectionStatus: ConnectionStatus.CONNECTED,
+          httpStatus: 200,
+        }),
+      );
+    });
+
+    it('throws NotFoundException with a 404 log for an unknown product', async () => {
+      mockCatalogEndpoints();
+
+      await expect(
+        service.placeOrder(waterConfig, {
+          ...orderRequest,
+          productId: 'MISSING',
+        }),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(monitoring.createLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'PLACE_ORDER',
+          result: IntegrationResult.FAILURE,
+          httpStatus: 404,
+        }),
+      );
+    });
+
+    it('writes a FAILURE log when the upstream order API is unreachable', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          return Promise.resolve(
+            jsonResponse({
+              data: remoteProducts,
+              total: remoteProducts.length,
+            }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse(remoteCategories));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          return Promise.resolve(jsonResponse(remoteVariants));
+        }
+
+        if (path.endsWith('/orders/merchant')) {
+          return Promise.reject(new Error('network down'));
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      await expect(
+        service.placeOrder(waterConfig, orderRequest),
+      ).rejects.toThrow(ServiceUnavailableException);
+      expect(monitoring.createLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'PLACE_ORDER',
+          result: IntegrationResult.FAILURE,
+          httpStatus: 500,
+        }),
+      );
+    });
+
+    it('retrying the same logical order resends the identical idempotency key and returns the original order', async () => {
+      // Simulates: SaatMenu commits the order on attempt 1, but the response
+      // is lost to the caller (e.g. the ten-second client timeout) before it
+      // can be read. The caller retries the same logical order — our
+      // placeOrder must resend the exact same idempotencyKey it was given
+      // (not a freshly generated one), so SaatMenu's own idempotency on that
+      // key returns the already-committed order rather than creating a
+      // second one.
+      const capturedOrderBodies: Array<{ idempotencyKey: string }> = [];
+      let orderCallCount = 0;
+
+      fetchMock.mockImplementation((url: URL, init?: RequestInit) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          return Promise.resolve(
+            jsonResponse({
+              data: remoteProducts,
+              total: remoteProducts.length,
+            }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse(remoteCategories));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          return Promise.resolve(jsonResponse(remoteVariants));
+        }
+
+        if (path.endsWith('/orders/merchant')) {
+          orderCallCount += 1;
+          capturedOrderBodies.push(
+            JSON.parse(init?.body as string) as { idempotencyKey: string },
+          );
+
+          if (orderCallCount === 1) {
+            // Attempt 1: upstream commits the order, but the caller never
+            // sees this response (simulated as a network failure here).
+            return Promise.reject(new Error('response lost'));
+          }
+
+          // Attempt 2 (retry, same idempotencyKey): SaatMenu recognizes the
+          // key and returns the SAME order that attempt 1 already created.
+          return Promise.resolve(
+            jsonResponse({
+              invoice: {
+                orderId: 'ORDER_001',
+                customerName: 'Sok Dara',
+                customerPhone: '+855 12 345 678',
+                items: [
+                  { productVariantId: 'VAR_1', quantity: 2, lineTotal: 240 },
+                ],
+                total: 240,
+              },
+            }),
+          );
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      await expect(
+        service.placeOrder(waterConfig, orderRequest),
+      ).rejects.toThrow(ServiceUnavailableException);
+
+      const retryInvoice = await service.placeOrder(waterConfig, orderRequest);
+
+      expect(retryInvoice.orderId).toBe('ORDER_001');
+      expect(capturedOrderBodies).toHaveLength(2);
+      expect(capturedOrderBodies[0].idempotencyKey).toBe(
+        orderRequest.idempotencyKey,
+      );
+      expect(capturedOrderBodies[1].idempotencyKey).toBe(
+        orderRequest.idempotencyKey,
+      );
+    });
+
+    it('recovers a committed order on retry even after the product becomes unavailable', async () => {
+      // Same "response lost" scenario as above, but the product sells out
+      // (dropped from /products, e.g. isAvailable=true no longer matches)
+      // between attempt 1 and the retry. A fresh availability check on the
+      // retry would 404 it, so this only works if placeOrder replays the
+      // variant it already resolved on attempt 1 instead of re-validating.
+      let productStillAvailable = true;
+      let orderCallCount = 0;
+      const orderVariantIds: string[] = [];
+
+      fetchMock.mockImplementation((url: URL, init?: RequestInit) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          const data = productStillAvailable
+            ? remoteProducts
+            : remoteProducts.filter((p) => p.id !== 'PRODUCT_001');
+
+          return Promise.resolve(jsonResponse({ data, total: data.length }));
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse(remoteCategories));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          return Promise.resolve(jsonResponse(remoteVariants));
+        }
+
+        if (path.endsWith('/orders/merchant')) {
+          orderCallCount += 1;
+          const body = JSON.parse(init?.body as string) as {
+            items: Array<{ productVariantId: string }>;
+          };
+          orderVariantIds.push(body.items[0].productVariantId);
+
+          if (orderCallCount === 1) {
+            // Attempt 1 commits upstream, but the response is lost — and
+            // the product sells out immediately after.
+            productStillAvailable = false;
+            return Promise.reject(new Error('response lost'));
+          }
+
+          return Promise.resolve(
+            jsonResponse({
+              invoice: {
+                orderId: 'ORDER_001',
+                customerName: 'Sok Dara',
+                customerPhone: '+855 12 345 678',
+                items: [
+                  { productVariantId: 'VAR_1', quantity: 2, lineTotal: 240 },
+                ],
+                total: 240,
+              },
+            }),
+          );
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      await expect(
+        service.placeOrder(waterConfig, orderRequest),
+      ).rejects.toThrow(ServiceUnavailableException);
+
+      // Without replay, this retry would 404 (NotFoundException) because
+      // the product no longer appears in a fresh /products fetch.
+      const retryInvoice = await service.placeOrder(waterConfig, orderRequest);
+
+      expect(retryInvoice.orderId).toBe('ORDER_001');
+      expect(orderCallCount).toBe(2);
+      expect(orderVariantIds).toEqual(['VAR_1', 'VAR_1']);
     });
   });
 
