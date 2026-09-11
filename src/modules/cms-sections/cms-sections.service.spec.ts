@@ -6,8 +6,11 @@ import {
 import { QueryFailedError, Repository } from 'typeorm';
 
 import { ContentStatus } from '../../common/enums/content-status.enum';
+import { MediaProject } from '../../common/enums/media-project.enum';
+import { MediaType } from '../../common/enums/media-type.enum';
 import { ProjectCode } from '../../common/enums/project-code.enum';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { MediaAsset } from '../media/entities/media-asset.entity';
 import { CmsService } from './cms-sections.service';
 import { CreateCmsSectionDto } from './dto/create-cms-section.dto';
 import { GetCmsSectionsQueryDto } from './dto/get-cms-sections-query.dto';
@@ -43,8 +46,10 @@ describe('CmsService', () => {
   let service: CmsService;
   let sectionRepo: SectionRepoMock;
   let managerSectionRepo: Record<string, jest.Mock>;
+  let managerMediaRepo: Record<string, jest.Mock>;
   let manager: ReturnType<typeof buildManager>;
   let auditRecord: jest.Mock;
+  let lastSaved: Partial<CmsSection> | undefined;
 
   const baseSection: Partial<CmsSection> = {
     id: 'section-1',
@@ -56,21 +61,43 @@ describe('CmsService', () => {
     displayOrder: 0,
   };
 
+  const activeImageMedia: Partial<MediaAsset> = {
+    id: 'media-1',
+    project: MediaProject.WATER,
+    mediaType: MediaType.IMAGE,
+    deletedAt: null,
+  };
+
   beforeEach(() => {
+    lastSaved = undefined;
+
     managerSectionRepo = {
       create: jest
         .fn()
         .mockImplementation((data) => ({ ...baseSection, ...data })),
-      save: jest.fn().mockImplementation(async (section) => section),
+      save: jest.fn().mockImplementation(async (section) => {
+        lastSaved = section;
+        return section;
+      }),
       findOne: jest.fn(),
       update: jest.fn().mockResolvedValue({}),
     };
+    managerMediaRepo = {
+      findOne: jest.fn().mockResolvedValue(activeImageMedia),
+    };
     manager = buildManager(managerSectionRepo);
+    manager.getRepository = jest
+      .fn()
+      .mockImplementation((entity: unknown) =>
+        entity === MediaAsset ? managerMediaRepo : managerSectionRepo,
+      );
 
     sectionRepo = {
       manager: { transaction: jest.fn((cb) => cb(manager)) },
       createQueryBuilder: jest.fn(),
-      findOne: jest.fn(),
+      // The service re-fetches (with relations) after create/update commit,
+      // so by default this simulates the DB returning whatever was just saved.
+      findOne: jest.fn().mockImplementation(async () => lastSaved),
       find: jest.fn(),
       findBy: jest.fn(),
     };
@@ -79,6 +106,7 @@ describe('CmsService', () => {
 
     service = new CmsService(
       sectionRepo as unknown as Repository<CmsSection>,
+      managerMediaRepo as unknown as Repository<MediaAsset>,
       { record: auditRecord } as unknown as AuditLogsService,
     );
   });
@@ -140,6 +168,31 @@ describe('CmsService', () => {
       managerSectionRepo.save.mockRejectedValueOnce(new Error('boom'));
 
       await expect(service.create(dto, 'user-1')).rejects.toThrow('boom');
+    });
+
+    it('validates and sets primaryMediaId when provided', async () => {
+      const result = await service.create(
+        { ...dto, primaryMediaId: 'media-1' },
+        'user-1',
+      );
+
+      expect(managerMediaRepo.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'media-1' }),
+        }),
+      );
+      expect(managerSectionRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ primaryMediaId: 'media-1' }),
+      );
+      expect(result.primaryMediaId).toBe('media-1');
+    });
+
+    it('rejects a primaryMediaId that is not an active image for the project', async () => {
+      managerMediaRepo.findOne.mockResolvedValueOnce(null);
+
+      await expect(
+        service.create({ ...dto, primaryMediaId: 'missing-media' }, 'user-1'),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 
@@ -223,7 +276,7 @@ describe('CmsService', () => {
 
       expect(sectionRepo.findOne).toHaveBeenCalledWith({
         where: { id: 'section-1' },
-        relations: { translations: true },
+        relations: { translations: true, primaryMedia: true },
       });
       expect(result).toEqual(section);
     });
@@ -274,6 +327,52 @@ describe('CmsService', () => {
       await expect(
         service.update('section-1', { sectionKey: 'taken' }, 'user-1'),
       ).rejects.toThrow(ConflictException);
+    });
+
+    it('validates and sets primaryMediaId when provided', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({ ...baseSection });
+
+      const result = await service.update(
+        'section-1',
+        { primaryMediaId: 'media-1' },
+        'user-1',
+      );
+
+      expect(managerMediaRepo.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'media-1' }),
+        }),
+      );
+      expect(result.primaryMediaId).toBe('media-1');
+    });
+
+    it('clears primaryMediaId when explicitly set to null', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        primaryMediaId: 'media-1',
+      });
+
+      const result = await service.update(
+        'section-1',
+        { primaryMediaId: null },
+        'user-1',
+      );
+
+      expect(managerMediaRepo.findOne).not.toHaveBeenCalled();
+      expect(result.primaryMediaId).toBeNull();
+    });
+
+    it('rejects a primaryMediaId that is not an active image for the project', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({ ...baseSection });
+      managerMediaRepo.findOne.mockResolvedValueOnce(null);
+
+      await expect(
+        service.update(
+          'section-1',
+          { primaryMediaId: 'missing-media' },
+          'user-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 

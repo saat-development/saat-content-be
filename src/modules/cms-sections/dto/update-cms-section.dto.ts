@@ -3,7 +3,9 @@ import {
   IsEnum,
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
   ValidateIf,
@@ -46,4 +48,9 @@ export class UpdateCmsSectionDto {
   @IsInt()
   @Min(0)
   displayOrder?: number;
+
+  // Nullable: an explicit null clears the current primary media.
+  @IsOptional()
+  @IsUUID()
+  primaryMediaId?: string | null;
 }

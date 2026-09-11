@@ -5,9 +5,19 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, QueryFailedError, Repository } from 'typeorm';
+import {
+  EntityManager,
+  In,
+  IsNull,
+  QueryFailedError,
+  Repository,
+} from 'typeorm';
 import { ContentStatus } from '../../common/enums/content-status.enum';
+import { MediaProject } from '../../common/enums/media-project.enum';
+import { MediaType } from '../../common/enums/media-type.enum';
+import { ProjectCode } from '../../common/enums/project-code.enum';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { MediaAsset } from '../media/entities/media-asset.entity';
 import { CreateCmsSectionDto } from './dto/create-cms-section.dto';
 import { GetCmsSectionsQueryDto } from './dto/get-cms-sections-query.dto';
 import { ReorderCmsSectionsDto } from './dto/reorder-cms-section.dto';
@@ -24,13 +34,25 @@ export class CmsService {
   constructor(
     @InjectRepository(CmsSection)
     private readonly cmsSectionRepository: Repository<CmsSection>,
+    @InjectRepository(MediaAsset)
+    private readonly mediaRepository: Repository<MediaAsset>,
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
   async create(dto: CreateCmsSectionDto, userId: string) {
+    let sectionId: string;
+
     try {
-      return await this.cmsSectionRepository.manager.transaction(
+      sectionId = await this.cmsSectionRepository.manager.transaction(
         async (manager) => {
+          if (dto.primaryMediaId) {
+            await this.validateImageMedia(
+              dto.primaryMediaId,
+              dto.project,
+              manager,
+            );
+          }
+
           const repository = manager.getRepository(CmsSection);
 
           const section = repository.create({
@@ -43,7 +65,7 @@ export class CmsService {
             createdBy: userId,
             updatedBy: userId,
             archivedAt: null,
-            primaryMediaId: null,
+            primaryMediaId: dto.primaryMediaId ?? null,
             publishAt: null,
             unpublishAt: null,
           });
@@ -68,7 +90,7 @@ export class CmsService {
             manager,
           );
 
-          return savedSection;
+          return savedSection.id;
         },
       );
     } catch (error: unknown) {
@@ -80,6 +102,8 @@ export class CmsService {
 
       throw error;
     }
+
+    return this.findSectionOrThrow(sectionId);
   }
 
   async findAll(query: GetCmsSectionsQueryDto) {
@@ -134,61 +158,69 @@ export class CmsService {
 
   async update(id: string, dto: UpdateCmsSectionDto, userId: string) {
     try {
-      return await this.cmsSectionRepository.manager.transaction(
-        async (manager) => {
-          const repository = manager.getRepository(CmsSection);
+      await this.cmsSectionRepository.manager.transaction(async (manager) => {
+        const repository = manager.getRepository(CmsSection);
 
-          const section = await repository.findOne({
-            where: { id },
-            lock: { mode: 'pessimistic_write' },
-          });
+        const section = await repository.findOne({
+          where: { id },
+          lock: { mode: 'pessimistic_write' },
+        });
 
-          if (!section) {
-            throw new NotFoundException('CMS section not found');
-          }
+        if (!section) {
+          throw new NotFoundException('CMS section not found');
+        }
 
-          if (dto.project !== undefined) {
-            section.project = dto.project;
-          }
-
-          if (dto.pageKey !== undefined) {
-            section.pageKey = dto.pageKey;
-          }
-
-          if (dto.sectionKey !== undefined) {
-            section.sectionKey = dto.sectionKey;
-          }
-
-          if (dto.sectionType !== undefined) {
-            section.sectionType = dto.sectionType;
-          }
-
-          if (dto.displayOrder !== undefined) {
-            section.displayOrder = dto.displayOrder;
-          }
-
-          section.updatedBy = userId;
-
-          const savedSection = await repository.save(section);
-
-          await this.auditLogsService.record(
-            {
-              actorUserId: userId,
-              project: savedSection.project,
-              action: 'SECTION_UPDATED',
-              entityType: 'CMS_SECTION',
-              entityId: savedSection.id,
-              description: `CMS section ${savedSection.sectionKey} updated`,
-              metadata: {
-                changedFields: this.getChangedFields(dto),
-              },
-            },
+        if (dto.primaryMediaId) {
+          await this.validateImageMedia(
+            dto.primaryMediaId,
+            dto.project ?? section.project,
             manager,
           );
+        }
 
-          return savedSection;
-        },
-      );
+        if (dto.project !== undefined) {
+          section.project = dto.project;
+        }
+
+        if (dto.pageKey !== undefined) {
+          section.pageKey = dto.pageKey;
+        }
+
+        if (dto.sectionKey !== undefined) {
+          section.sectionKey = dto.sectionKey;
+        }
+
+        if (dto.sectionType !== undefined) {
+          section.sectionType = dto.sectionType;
+        }
+
+        if (dto.displayOrder !== undefined) {
+          section.displayOrder = dto.displayOrder;
+        }
+
+        if (dto.primaryMediaId !== undefined) {
+          section.primaryMediaId = dto.primaryMediaId;
+        }
+
+        section.updatedBy = userId;
+
+        const savedSection = await repository.save(section);
+
+        await this.auditLogsService.record(
+          {
+            actorUserId: userId,
+            project: savedSection.project,
+            action: 'SECTION_UPDATED',
+            entityType: 'CMS_SECTION',
+            entityId: savedSection.id,
+            description: `CMS section ${savedSection.sectionKey} updated`,
+            metadata: {
+              changedFields: this.getChangedFields(dto),
+            },
+          },
+          manager,
+        );
+      });
     } catch (error: unknown) {
       if (this.isUniqueConstraintError(error)) {
         throw new ConflictException(
@@ -198,6 +230,8 @@ export class CmsService {
 
       throw error;
     }
+
+    return this.findSectionOrThrow(id);
   }
 
   async updateStatus(
@@ -315,7 +349,7 @@ export class CmsService {
       where: {
         id,
       },
-      relations: { translations: true },
+      relations: { translations: true, primaryMedia: true },
     });
 
     if (!section) {
@@ -355,5 +389,36 @@ export class CmsService {
     const driverError = error.driverError as PostgresDriverError;
 
     return driverError.code === '23505';
+  }
+
+  private async validateImageMedia(
+    mediaId: string,
+    project: ProjectCode,
+    manager: EntityManager,
+  ): Promise<void> {
+    const mediaProject = this.toMediaProject(project);
+    const mediaRepository = manager.getRepository(MediaAsset);
+
+    const media = await mediaRepository.findOne({
+      where: {
+        id: mediaId,
+        mediaType: MediaType.IMAGE,
+        project: In([mediaProject, MediaProject.GENERAL]),
+        deletedAt: IsNull(),
+      },
+      lock: { mode: 'pessimistic_write' },
+    });
+
+    if (!media) {
+      throw new BadRequestException(
+        `primaryMediaId must reference an active image from ${project} or GENERAL media`,
+      );
+    }
+  }
+
+  private toMediaProject(project: ProjectCode): MediaProject {
+    return project === ProjectCode.WATER
+      ? MediaProject.WATER
+      : MediaProject.WASH;
   }
 }
