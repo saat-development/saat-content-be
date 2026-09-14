@@ -11,7 +11,7 @@ import {
   Put,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { LanguageCode } from '../../common/enums/language-code.enum';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -32,11 +32,13 @@ export class CmsTranslationsController {
   ) {}
 
   @Get()
+  @ApiOperation({ summary: 'List all language translations for a section' })
   findAll(@Param('sectionId', ParseUUIDPipe) sectionId: string) {
     return this.cmsTranslationsService.findAll(sectionId);
   }
 
   @Get(':language')
+  @ApiOperation({ summary: 'Get a single language translation for a section' })
   findOne(
     @Param('sectionId', ParseUUIDPipe) sectionId: string,
     @Param('language', new ParseEnumPipe(LanguageCode))
@@ -46,6 +48,9 @@ export class CmsTranslationsController {
   }
 
   @Put(':language')
+  @ApiOperation({
+    summary: 'Create or update a language translation for a section',
+  })
   upsert(
     @Param('sectionId', ParseUUIDPipe) sectionId: string,
     @Param('language', new ParseEnumPipe(LanguageCode))
@@ -63,6 +68,7 @@ export class CmsTranslationsController {
 
   @Delete(':language')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete a language translation for a section' })
   remove(
     @Param('sectionId', ParseUUIDPipe) sectionId: string,
     @Param('language', new ParseEnumPipe(LanguageCode))

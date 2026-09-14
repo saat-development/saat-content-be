@@ -1,3 +1,4 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsBoolean,
@@ -24,6 +25,7 @@ function trimNullableText({ value }: { value: unknown }): unknown {
   return trimmedValue === '' ? null : trimmedValue;
 }
 export class UpdateSiteSettingDto {
+  @ApiPropertyOptional({ maxLength: 255 })
   @ValidateIf((_, value) => value !== undefined)
   @Transform(trimText)
   @IsString()
@@ -31,46 +33,55 @@ export class UpdateSiteSettingDto {
   @MaxLength(255)
   brandName?: string;
 
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
   @IsOptional()
   @IsUUID()
   logoMediaId?: string | null;
 
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
   @IsOptional()
   @IsUUID()
   faviconMediaId?: string | null;
 
+  @ApiPropertyOptional({ maxLength: 255, nullable: true })
   @IsOptional()
   @Transform(trimNullableText)
   @IsEmail()
   @MaxLength(255)
   contactEmail?: string | null;
 
+  @ApiPropertyOptional({ maxLength: 100, nullable: true })
   @IsOptional()
   @Transform(trimNullableText)
   @IsString()
   @MaxLength(100)
   contactPhone?: string | null;
 
+  @ApiPropertyOptional({ maxLength: 2000, nullable: true })
   @IsOptional()
   @Transform(trimNullableText)
   @IsString()
   @MaxLength(2000)
   addressText?: string | null;
 
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true })
   @ValidateIf((_, value) => value !== undefined)
   @IsObject()
   socialLinks?: Record<string, unknown>;
 
+  @ApiPropertyOptional({ enum: LanguageCode })
   @ValidateIf((_, value) => value !== undefined)
   @IsEnum(LanguageCode)
   defaultLanguage?: LanguageCode;
 
+  @ApiPropertyOptional({ maxLength: 2000, nullable: true })
   @IsOptional()
   @Transform(trimNullableText)
   @IsString()
   @MaxLength(2000)
   footerText?: string | null;
 
+  @ApiPropertyOptional()
   @ValidateIf((_, value) => value !== undefined)
   @IsBoolean()
   maintenanceMode?: boolean;

@@ -1,3 +1,4 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   IsEnum,
@@ -28,12 +29,14 @@ function trimOptionalSearch({ value }: { value: unknown }): unknown {
 }
 
 export class GetMediaQueryDto {
+  @ApiPropertyOptional({ minimum: 1, default: 1 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
   page: number = 1;
 
+  @ApiPropertyOptional({ minimum: 1, maximum: 100, default: 20 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -41,18 +44,22 @@ export class GetMediaQueryDto {
   @Max(100)
   limit: number = 20;
 
+  @ApiPropertyOptional({ enum: MediaProject })
   @IsOptional()
   @IsEnum(MediaProject)
   project?: MediaProject;
 
+  @ApiPropertyOptional({ enum: MediaType })
   @IsOptional()
   @IsEnum(MediaType)
   mediaType?: MediaType;
 
+  @ApiPropertyOptional({ enum: MediaUsageFilter })
   @IsOptional()
   @IsEnum(MediaUsageFilter)
   usage?: MediaUsageFilter;
 
+  @ApiPropertyOptional({ maxLength: 255 })
   @IsOptional()
   @Transform(trimOptionalSearch)
   @IsString()

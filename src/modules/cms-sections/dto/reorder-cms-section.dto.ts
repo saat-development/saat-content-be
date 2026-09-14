@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
@@ -13,22 +14,27 @@ import {
 import { ProjectCode } from '../../../common/enums/project-code.enum';
 
 export class ReorderCmsSectionItemDto {
+  @ApiProperty({ format: 'uuid' })
   @IsUUID()
   id: string;
 
+  @ApiProperty({ minimum: 0 })
   @IsInt()
   @Min(0)
   displayOrder: number;
 }
 
 export class ReorderCmsSectionsDto {
+  @ApiProperty({ enum: ProjectCode })
   @IsEnum(ProjectCode)
   project: ProjectCode;
 
+  @ApiProperty({ maxLength: 100 })
   @IsString()
   @MaxLength(100)
   pageKey: string;
 
+  @ApiProperty({ type: [ReorderCmsSectionItemDto] })
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })

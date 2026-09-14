@@ -1,5 +1,10 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { HealthResponseDto } from './dto/health-response.dto';
 import { IntegrationMonitoringService } from './integration-monitoring.service';
 import { IntegrationLogQueryDto } from './dto/integration-log-query.dto';
@@ -13,6 +18,9 @@ export class IntegrationMonitoringController {
   ) {}
 
   @Get('health')
+  @ApiOperation({
+    summary: 'Public health check for SaatMenu integration status',
+  })
   @ApiResponse({
     status: 200,
     type: HealthResponseDto,
@@ -24,6 +32,9 @@ export class IntegrationMonitoringController {
   @ApiBearerAuth('access-token')
   @UseGuards(JwtAuthGuard)
   @Get('logs')
+  @ApiOperation({
+    summary: 'Query SaatMenu integration logs, filterable by project',
+  })
   @ApiResponse({
     status: 200,
   })

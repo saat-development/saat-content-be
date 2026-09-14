@@ -46,11 +46,13 @@ export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
   @Get('me')
+  @ApiOperation({ summary: 'Get the authenticated admin profile' })
   getProfile(@Req() req: AuthRequest) {
     return this.usersService.getProfile(req.user.id);
   }
 
   @Patch('me')
+  @ApiOperation({ summary: 'Update the authenticated admin profile' })
   updateProfile(@Req() req: AuthRequest, @Body() dto: UpdateProfileDto) {
     return this.usersService.updateProfile(req.user.id, dto);
   }

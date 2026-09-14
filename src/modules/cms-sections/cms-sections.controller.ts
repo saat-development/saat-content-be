@@ -17,7 +17,7 @@ import { GetCmsSectionsQueryDto } from './dto/get-cms-sections-query.dto';
 import { ReorderCmsSectionsDto } from './dto/reorder-cms-section.dto';
 import { UpdateCmsSectionStatusDto } from './dto/update-cms-section-status.dto';
 import { UpdateCmsSectionDto } from './dto/update-cms-section.dto';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 type AuthenticatedUser = {
   id: string;
@@ -31,16 +31,21 @@ export class CmsSectionsController {
   constructor(private readonly cmsService: CmsService) {}
 
   @Get()
+  @ApiOperation({
+    summary: 'List and filter CMS sections by project, status, and page key',
+  })
   findAll(@Query() query: GetCmsSectionsQueryDto) {
     return this.cmsService.findAll(query);
   }
 
   @Get(':id')
+  @ApiOperation({ summary: 'Get a single CMS section with its translations' })
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.cmsService.findOne(id);
   }
 
   @Post()
+  @ApiOperation({ summary: 'Create a new CMS section in DRAFT status' })
   create(
     @Body() dto: CreateCmsSectionDto,
     @CurrentUser() user: AuthenticatedUser,
@@ -50,6 +55,9 @@ export class CmsSectionsController {
 
   // Keep this static route above PATCH :id.
   @Patch('reorder')
+  @ApiOperation({
+    summary: 'Reorder CMS sections within the same project and page',
+  })
   reorder(
     @Body() dto: ReorderCmsSectionsDto,
     @CurrentUser() user: AuthenticatedUser,
@@ -58,6 +66,9 @@ export class CmsSectionsController {
   }
 
   @Patch(':id/status')
+  @ApiOperation({
+    summary: 'Change a section status (e.g. publish, hide, archive)',
+  })
   updateStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateCmsSectionStatusDto,
@@ -67,6 +78,7 @@ export class CmsSectionsController {
   }
 
   @Patch(':id')
+  @ApiOperation({ summary: 'Update fields on an existing CMS section' })
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateCmsSectionDto,
