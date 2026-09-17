@@ -3,6 +3,7 @@ import {
   IsEnum,
   IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
   IsUUID,
   Min,
@@ -17,6 +18,12 @@ export class OrderRequestDto {
   @IsString()
   @IsNotEmpty()
   productId!: string;
+
+  /** Selected variant, from ProductDetailsDto.variants[].id. Optional: omitted callers get the legacy cheapest-active-variant auto-selection. */
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  productVariantId?: string;
 
   @Type(() => Number)
   @IsInt()

@@ -25,6 +25,11 @@ export class MapperService {
       categoryName: product.category,
       image: product.image,
       images: product.images,
+      isAvailable: product.isAvailable,
+      productType: product.productType,
+      brand: product.brand,
+      specifications: product.specifications,
+      variants: product.variants,
     };
   }
 
@@ -39,11 +44,17 @@ export class MapperService {
     return {
       id: product.id,
       name: product.name,
+      description: product.description ?? '',
       price: product.price,
       currency: product.currency,
       categoryId: product.categoryId,
       categoryName: product.category,
       image: product.image,
+      isAvailable: product.isAvailable,
+      productType: product.productType,
+      brand: product.brand,
+      specifications: product.specifications,
+      variants: product.variants,
     };
   }
 

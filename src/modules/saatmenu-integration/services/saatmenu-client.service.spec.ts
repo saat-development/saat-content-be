@@ -48,8 +48,8 @@ describe('SaatmenuClientService', () => {
   ];
 
   const remoteVariants = [
-    { id: 'VAR_1', productId: 'PRODUCT_001', price: 120 },
-    { id: 'VAR_2', productId: 'PRODUCT_002', price: 30 },
+    { id: 'VAR_1', productId: 'PRODUCT_001', price: 120, sku: 'SKU_1' },
+    { id: 'VAR_2', productId: 'PRODUCT_002', price: 30, sku: 'SKU_2' },
   ];
 
   const remoteImages = [
@@ -151,6 +151,17 @@ describe('SaatmenuClientService', () => {
           currency: 'USD',
           image: 'https://cdn.saatmenu.com/water-filter.jpg',
           images: ['https://cdn.saatmenu.com/water-filter.jpg'],
+          variants: [
+            {
+              id: 'VAR_1',
+              name: '',
+              sku: 'SKU_1',
+              price: 120,
+              isDefault: false,
+              isActive: true,
+              attributes: undefined,
+            },
+          ],
         },
         {
           id: 'PRODUCT_002',
@@ -163,6 +174,17 @@ describe('SaatmenuClientService', () => {
           currency: 'USD',
           image: undefined,
           images: [],
+          variants: [
+            {
+              id: 'VAR_2',
+              name: '',
+              sku: 'SKU_2',
+              price: 30,
+              isDefault: false,
+              isActive: true,
+              attributes: undefined,
+            },
+          ],
         },
       ]);
       expect(total).toBe(2);
@@ -201,7 +223,12 @@ describe('SaatmenuClientService', () => {
           // Only PRODUCT_001 has a priced variant.
           return Promise.resolve(
             jsonResponse([
-              { id: 'VAR_1', productId: 'PRODUCT_001', price: 120 },
+              {
+                id: 'VAR_1',
+                productId: 'PRODUCT_001',
+                price: 120,
+                sku: 'SKU_1',
+              },
             ]),
           );
         }
@@ -218,6 +245,144 @@ describe('SaatmenuClientService', () => {
 
       expect(data.map((p) => p.id)).toEqual(['PRODUCT_001']);
       expect(total).toBe(1);
+    });
+
+    it('treats a priced, active variant without a sku as displayable and sellable (sku is optional upstream)', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          return Promise.resolve(
+            jsonResponse({ data: [remoteProducts[0]], total: 1 }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse(remoteCategories));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          return Promise.resolve(
+            jsonResponse([
+              // No `sku` at all — a valid upstream shape since sku is
+              // optional; must not be treated as unsellable/hidden.
+              { id: 'VAR_NO_SKU', productId: 'PRODUCT_001', price: 90 },
+            ]),
+          );
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      const { data, total } = await service.getProducts(waterConfig);
+
+      expect(total).toBe(1);
+      expect(data).toHaveLength(1);
+      expect(data[0].price).toBe(90);
+      expect(data[0].variants).toEqual([
+        {
+          id: 'VAR_NO_SKU',
+          name: '',
+          sku: undefined,
+          price: 90,
+          isDefault: false,
+          isActive: true,
+          attributes: undefined,
+        },
+      ]);
+    });
+
+    it('excludes an inactive variant from the displayed minimum price', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          return Promise.resolve(
+            jsonResponse({
+              data: [remoteProducts[0]],
+              total: 1,
+            }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse(remoteCategories));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          return Promise.resolve(
+            jsonResponse([
+              // Cheaper, but inactive — must not win as the displayed price
+              // since placeOrder would refuse to order it.
+              {
+                id: 'VAR_INACTIVE',
+                productId: 'PRODUCT_001',
+                price: 10,
+                sku: 'SKU_INACTIVE',
+                isActive: false,
+              },
+              {
+                id: 'VAR_ACTIVE',
+                productId: 'PRODUCT_001',
+                price: 100,
+                sku: 'SKU_ACTIVE',
+              },
+            ]),
+          );
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      const { data } = await service.getProducts(waterConfig);
+
+      expect(data).toHaveLength(1);
+      expect(data[0].price).toBe(100);
+    });
+
+    it('treats a product with only inactive priced variants as unsellable', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          return Promise.resolve(
+            jsonResponse({
+              data: [remoteProducts[0]],
+              total: 1,
+            }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse(remoteCategories));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                id: 'VAR_INACTIVE',
+                productId: 'PRODUCT_001',
+                price: 10,
+                isActive: false,
+              },
+            ]),
+          );
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      const { data, total } = await service.getProducts(waterConfig);
+
+      expect(data).toEqual([]);
+      expect(total).toBe(0);
     });
 
     it('filters by category id', async () => {
@@ -378,7 +543,12 @@ describe('SaatmenuClientService', () => {
           // Only PRODUCT_001 has a priced variant; PRODUCT_002 has none.
           return Promise.resolve(
             jsonResponse([
-              { id: 'VAR_1', productId: 'PRODUCT_001', price: 120 },
+              {
+                id: 'VAR_1',
+                productId: 'PRODUCT_001',
+                price: 120,
+                sku: 'SKU_1',
+              },
             ]),
           );
         }
@@ -829,6 +999,128 @@ describe('SaatmenuClientService', () => {
           httpStatus: 404,
         }),
       );
+    });
+
+    it('orders the caller-selected productVariantId instead of the cheapest variant', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          return Promise.resolve(
+            jsonResponse({ data: [remoteProducts[0]], total: 1 }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse(remoteCategories));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          return Promise.resolve(
+            jsonResponse([
+              { id: 'VAR_CHEAP', productId: 'PRODUCT_001', price: 10 },
+              { id: 'VAR_PICKED', productId: 'PRODUCT_001', price: 200 },
+            ]),
+          );
+        }
+
+        if (path.endsWith('/orders/merchant')) {
+          return Promise.resolve(
+            jsonResponse({
+              invoice: {
+                orderId: 'ORDER_002',
+                customerName: 'Sok Dara',
+                customerPhone: '+855 12 345 678',
+                items: [
+                  {
+                    productVariantId: 'VAR_PICKED',
+                    quantity: 2,
+                    lineTotal: 400,
+                  },
+                ],
+                total: 400,
+              },
+            }),
+          );
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      const invoice = await service.placeOrder(waterConfig, {
+        ...orderRequest,
+        productVariantId: 'VAR_PICKED',
+      });
+
+      expect(invoice.total).toBe(400);
+    });
+
+    it('rejects a caller-selected productVariantId that belongs to a different product', async () => {
+      mockCatalogEndpoints();
+
+      await expect(
+        service.placeOrder(waterConfig, {
+          ...orderRequest,
+          productId: 'PRODUCT_001',
+          productVariantId: 'VAR_2', // belongs to PRODUCT_002
+        }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('auto-selects the cheapest active variant even when none of them have a sku', async () => {
+      fetchMock.mockImplementation((url: URL) => {
+        const path = url.pathname;
+
+        if (path.endsWith('/products')) {
+          return Promise.resolve(
+            jsonResponse({ data: [remoteProducts[0]], total: 1 }),
+          );
+        }
+
+        if (path.endsWith('/product-categories')) {
+          return Promise.resolve(jsonResponse(remoteCategories));
+        }
+
+        if (path.endsWith('/product-variants')) {
+          // Neither variant has a sku — must still be orderable.
+          return Promise.resolve(
+            jsonResponse([
+              { id: 'VAR_CHEAP', productId: 'PRODUCT_001', price: 50 },
+              { id: 'VAR_PRICEY', productId: 'PRODUCT_001', price: 150 },
+            ]),
+          );
+        }
+
+        if (path.endsWith('/orders/merchant')) {
+          return Promise.resolve(
+            jsonResponse({
+              invoice: {
+                orderId: 'ORDER_003',
+                customerName: 'Sok Dara',
+                customerPhone: '+855 12 345 678',
+                items: [
+                  {
+                    productVariantId: 'VAR_CHEAP',
+                    quantity: 2,
+                    lineTotal: 100,
+                  },
+                ],
+                total: 100,
+              },
+            }),
+          );
+        }
+
+        return Promise.resolve(
+          jsonResponse({ message: 'not found' }, false, 404),
+        );
+      });
+
+      const invoice = await service.placeOrder(waterConfig, orderRequest);
+
+      expect(invoice.total).toBe(100);
     });
 
     it('writes a FAILURE log when the upstream order API is unreachable', async () => {

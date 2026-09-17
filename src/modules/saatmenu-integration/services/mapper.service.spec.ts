@@ -71,6 +71,7 @@ describe('MapperService', () => {
       expect(result).toEqual({
         id: 'PRODUCT_001',
         name: 'Water Filter',
+        description: 'A filter',
         price: 120,
         currency: 'USD',
         categoryId: 'CAT_FILTER',
@@ -79,10 +80,9 @@ describe('MapperService', () => {
       });
     });
 
-    it('omits description, category, and the images gallery even when present', () => {
+    it('omits category and the images gallery even when present', () => {
       const result = service.mapProductSummary(fullProduct);
 
-      expect(result).not.toHaveProperty('description');
       expect(result).not.toHaveProperty('category');
       expect(result).not.toHaveProperty('images');
     });

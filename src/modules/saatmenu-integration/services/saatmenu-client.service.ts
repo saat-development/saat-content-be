@@ -12,6 +12,7 @@ import { IntegrationResult } from '../../../common/enums/integration-result.enum
 import { ConnectionStatus } from '../../../common/enums/connection-status.enum';
 import {
   SaatMenuProduct,
+  SaatMenuProductVariant,
   SaatMenuCategory,
   SaatMenuCheckoutRequest,
   SaatMenuCheckoutResponse,
@@ -32,7 +33,12 @@ interface RemoteProductCategory {
 interface RemoteProductVariant {
   id: string;
   productId: string;
+  name?: string;
+  sku?: string;
   price: number | null;
+  isDefault?: boolean;
+  isActive?: boolean;
+  attributes?: Record<string, string>;
 }
 
 interface RemoteProductImage {
@@ -48,6 +54,10 @@ interface RemoteProduct {
   name: string;
   description?: string | null;
   categoryId?: string | null;
+  isAvailable?: boolean;
+  productType?: string | null;
+  brand?: string | null;
+  specifications?: Record<string, string> | null;
 }
 
 interface RemoteOrderResponse {
@@ -477,18 +487,101 @@ export class SaatmenuClientService {
     }
   }
 
-  private async fetchMinPriceMap(
+  /**
+   * A variant with a price — displayable to callers (in the `variants`
+   * list) regardless of isActive, since an inactive variant should still be
+   * shown, just disabled/unselectable, not hidden entirely. `sku` is NOT
+   * required here: it's an optional upstream field (SaatMenu's contract
+   * marks it optional), so a priced variant without one must still be
+   * displayable and sellable — gating on it would make previously-working
+   * catalog entries and orders disappear/404.
+   */
+  private isDisplayableVariant(
+    variant: RemoteProductVariant,
+  ): variant is RemoteProductVariant & { price: number } {
+    return variant.price != null;
+  }
+
+  /**
+   * A variant that can actually be selected and charged for right now:
+   * displayable AND active. This is the single predicate shared by every
+   * codepath that needs "is this a real, currently-orderable option" — the
+   * displayed/min price, product saleability, and the auto-selected
+   * fallback variant in placeOrder when the caller omits productVariantId.
+   * All three must agree, so the displayed price always matches something
+   * actually present in the `variants` list and actually orderable.
+   */
+  private isOrderableVariant(
+    variant: RemoteProductVariant,
+  ): variant is RemoteProductVariant & { price: number } {
+    return this.isDisplayableVariant(variant) && variant.isActive !== false;
+  }
+
+  private toSaatMenuVariant(
+    variant: RemoteProductVariant,
+  ): SaatMenuProductVariant | null {
+    if (!this.isDisplayableVariant(variant)) {
+      return null;
+    }
+
+    return {
+      id: variant.id,
+      name: variant.name ?? '',
+      sku: variant.sku,
+      price: variant.price,
+      isDefault: variant.isDefault ?? false,
+      isActive: variant.isActive ?? true,
+      attributes: variant.attributes ?? undefined,
+    };
+  }
+
+  private async fetchVariants(
     config: MerchantConfig,
-  ): Promise<Map<string, number>> {
-    const variants = await this.fetchFromApi<RemoteProductVariant[]>(
+  ): Promise<RemoteProductVariant[]> {
+    return this.fetchFromApi<RemoteProductVariant[]>(
       config,
       '/product-variants',
     );
+  }
 
+  /** Displayable (priced) variants, grouped by product. */
+  private groupDisplayableVariants(
+    variants: RemoteProductVariant[],
+  ): Map<string, SaatMenuProductVariant[]> {
+    const variantsByProductId = new Map<string, SaatMenuProductVariant[]>();
+
+    for (const variant of variants) {
+      const mapped = this.toSaatMenuVariant(variant);
+
+      if (!mapped) {
+        continue;
+      }
+
+      const existing = variantsByProductId.get(variant.productId);
+
+      if (existing) {
+        existing.push(mapped);
+      } else {
+        variantsByProductId.set(variant.productId, [mapped]);
+      }
+    }
+
+    return variantsByProductId;
+  }
+
+  /**
+   * Min price per product, computed only from isOrderableVariant matches —
+   * the same variants exposed in the displayable `variants` list, further
+   * narrowed to active ones. A variant that's missing a sku (so it's not in
+   * `variants` at all) or inactive (shown there, but disabled) must never
+   * set the displayed price or make an otherwise-unsellable product appear
+   * saleable; see isOrderableVariant for why all three codepaths share it.
+   */
+  private groupMinPrice(variants: RemoteProductVariant[]): Map<string, number> {
     const minPriceByProductId = new Map<string, number>();
 
     for (const variant of variants) {
-      if (variant.price == null) {
+      if (!this.isOrderableVariant(variant)) {
         continue;
       }
 
@@ -548,23 +641,31 @@ export class SaatmenuClientService {
   private async fetchCatalog(config: MerchantConfig): Promise<{
     products: RemoteProduct[];
     categoriesById: Map<string, string>;
+    variantsByProductId: Map<string, SaatMenuProductVariant[]>;
     minPriceByProductId: Map<string, number>;
     imagesByProductId: Map<string, RemoteProductImage[]>;
   }> {
-    const [products, categoriesById, minPriceByProductId, imagesByProductId] =
+    const [products, categoriesById, variants, imagesByProductId] =
       await Promise.all([
         this.fetchAllProducts(config),
         this.fetchCategoryMap(config),
-        this.fetchMinPriceMap(config),
+        this.fetchVariants(config),
         this.fetchImageMap(config),
       ]);
 
-    return { products, categoriesById, minPriceByProductId, imagesByProductId };
+    return {
+      products,
+      categoriesById,
+      variantsByProductId: this.groupDisplayableVariants(variants),
+      minPriceByProductId: this.groupMinPrice(variants),
+      imagesByProductId,
+    };
   }
 
   private toSaatMenuProduct(
     product: RemoteProduct,
     categoriesById: Map<string, string>,
+    variantsByProductId: Map<string, SaatMenuProductVariant[]>,
     minPriceByProductId: Map<string, number>,
     imagesByProductId: Map<string, RemoteProductImage[]>,
   ): SaatMenuProduct {
@@ -583,6 +684,11 @@ export class SaatmenuClientService {
       currency: DEFAULT_CURRENCY,
       image: primaryImage?.url,
       images: images.map((image) => image.url),
+      isAvailable: product.isAvailable ?? undefined,
+      productType: product.productType ?? undefined,
+      brand: product.brand ?? undefined,
+      specifications: product.specifications ?? undefined,
+      variants: variantsByProductId.get(product.id),
     };
   }
 
@@ -616,6 +722,7 @@ export class SaatmenuClientService {
       const {
         products,
         categoriesById,
+        variantsByProductId,
         minPriceByProductId,
         imagesByProductId,
       } = await this.fetchCatalog(config);
@@ -625,6 +732,7 @@ export class SaatmenuClientService {
           this.toSaatMenuProduct(
             product,
             categoriesById,
+            variantsByProductId,
             minPriceByProductId,
             imagesByProductId,
           ),
@@ -774,6 +882,7 @@ export class SaatmenuClientService {
       const {
         products,
         categoriesById,
+        variantsByProductId,
         minPriceByProductId,
         imagesByProductId,
       } = await this.fetchCatalog(config);
@@ -789,6 +898,7 @@ export class SaatmenuClientService {
       const mapped = this.toSaatMenuProduct(
         product,
         categoriesById,
+        variantsByProductId,
         minPriceByProductId,
         imagesByProductId,
       );
@@ -882,8 +992,10 @@ export class SaatmenuClientService {
 
   /**
    * Places a real order against SaatMenu's `/orders/merchant` endpoint.
-   * saatwash-fe has no cart/variant picker, so this always orders the
-   * product's cheapest (default) variant on the customer's behalf.
+   * Orders the caller-selected `request.productVariantId` when given; a
+   * caller without a variant picker can omit it and this falls back to the
+   * product's cheapest (default) variant, same as before variant selection
+   * existed.
    */
   async placeOrder(
     config: MerchantConfig,
@@ -928,31 +1040,54 @@ export class SaatmenuClientService {
           config,
           '/product-variants',
         );
+        const productVariants = variants.filter(
+          (variant) => variant.productId === product.id,
+        );
 
-        const cheapestVariant = variants
-          .filter(
-            (variant) =>
-              variant.productId === product.id && variant.price != null,
-          )
-          .reduce<RemoteProductVariant | null>((min, variant) => {
-            if (
-              min === null ||
-              (variant.price as number) < (min.price as number)
-            ) {
-              return variant;
-            }
+        let selectedVariant: RemoteProductVariant | null;
 
-            return min;
-          }, null);
+        if (request.productVariantId) {
+          // Caller selected a specific variant — it must belong to this
+          // product and be orderable (priced, has a sku, active); never trust
+          // it blindly. Uses the same isOrderableVariant predicate as the
+          // displayed price/saleability, so a variant the customer could
+          // see and pick is exactly a variant this accepts.
+          selectedVariant =
+            productVariants.find(
+              (variant) =>
+                variant.id === request.productVariantId &&
+                this.isOrderableVariant(variant),
+            ) ?? null;
 
-        if (!cheapestVariant) {
+          if (!selectedVariant) {
+            throw new NotFoundException(
+              `Variant ${request.productVariantId} not found or not orderable for product ${request.productId}`,
+            );
+          }
+        } else {
+          // Legacy behavior: no variant picker supplied one, so auto-select
+          // the cheapest orderable variant on the customer's behalf — same
+          // predicate as the displayed price, so this can never resolve to
+          // a cheaper variant than what was shown to the customer.
+          selectedVariant = productVariants
+            .filter((variant) => this.isOrderableVariant(variant))
+            .reduce<RemoteProductVariant | null>((min, variant) => {
+              if (min === null || variant.price < (min.price as number)) {
+                return variant;
+              }
+
+              return min;
+            }, null);
+        }
+
+        if (!selectedVariant) {
           throw new NotFoundException(
             `Product ${request.productId} has no orderable variant for merchant: ${config.merchantId}`,
           );
         }
 
-        variantId = cheapestVariant.id;
-        unitPrice = cheapestVariant.price!;
+        variantId = selectedVariant.id;
+        unitPrice = selectedVariant.price!;
         this.rememberResolvedOrderAttempt(request.idempotencyKey, {
           productId: request.productId,
           variantId,

@@ -20,6 +20,7 @@ export class OrderService {
     const orderRequest: SaatMenuOrderRequest = {
       project: requestDto.project,
       productId: requestDto.productId,
+      productVariantId: requestDto.productVariantId,
       quantity: requestDto.quantity,
       customerName: requestDto.customerName,
       customerPhone: requestDto.customerPhone,
