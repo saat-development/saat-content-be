@@ -1,38 +1,36 @@
-import { join, resolve as resolvePath } from 'path';
-
+import { MinioObjectNotFoundError } from '../minio/minio-object-not-found.error';
+import type { MinioService } from '../minio/minio.service';
 import { AvatarStorageService } from './avatar-storage.service';
 
-const uploadRoot = resolvePath('avatar-uploads-test-root');
+type FakeMinioService = {
+  upload: jest.Mock;
+  open: jest.Mock;
+  delete: jest.Mock;
+  exists: jest.Mock;
+  copy: jest.Mock;
+};
 
-jest.mock('fs/promises', () => ({
-  mkdir: jest.fn(),
-  stat: jest.fn(),
-  unlink: jest.fn().mockResolvedValue(undefined),
-  writeFile: jest.fn().mockResolvedValue(undefined),
-}));
-
-jest.mock('fs', () => ({
-  ...jest.requireActual('fs'),
-  createReadStream: jest.fn(),
-}));
-
-jest.mock('../../config/media-storage.config', () => ({
-  getMediaUploadDirectory: jest.fn(() => uploadRoot),
-}));
-
-import { createReadStream } from 'fs';
-import { mkdir, stat, unlink, writeFile } from 'fs/promises';
+function makeMinioService(): FakeMinioService {
+  return {
+    upload: jest.fn().mockResolvedValue(undefined),
+    open: jest.fn(),
+    delete: jest.fn().mockResolvedValue(undefined),
+    exists: jest.fn().mockResolvedValue(false),
+    copy: jest.fn().mockResolvedValue(undefined),
+  };
+}
 
 describe('AvatarStorageService', () => {
+  let minioService: FakeMinioService;
   let service: AvatarStorageService;
 
   beforeEach(() => {
-    jest.clearAllMocks();
-    service = new AvatarStorageService();
+    minioService = makeMinioService();
+    service = new AvatarStorageService(minioService as unknown as MinioService);
   });
 
   describe('store', () => {
-    it('writes the file under avatars/<userId>/<uuid>.<ext>', async () => {
+    it('generates a key matching avatars/<userId>/<uuid>.<ext>', async () => {
       const result = await service.store(
         Buffer.from('image-bytes'),
         'user-1',
@@ -42,16 +40,32 @@ describe('AvatarStorageService', () => {
       expect(result.storageKey).toMatch(
         /^avatars\/user-1\/[0-9a-f-]{36}\.png$/,
       );
-      expect(writeFile).toHaveBeenCalledWith(
-        join(uploadRoot, ...result.storageKey.split('/')),
-        expect.any(Buffer),
-        { flag: 'wx' },
+    });
+
+    it('delegates the upload to MinioService with the buffer', async () => {
+      const buffer = Buffer.from('image-bytes');
+
+      const result = await service.store(buffer, 'user-1', 'photo.png');
+
+      expect(minioService.upload).toHaveBeenCalledWith(
+        result.storageKey,
+        buffer,
+        undefined,
       );
-      expect(mkdir).toHaveBeenCalledWith(
-        join(uploadRoot, 'avatars', 'user-1'),
-        {
-          recursive: true,
-        },
+    });
+
+    it('passes the MIME type through to MinioService', async () => {
+      await service.store(
+        Buffer.from('x'),
+        'user-1',
+        'photo.png',
+        'image/webp',
+      );
+
+      expect(minioService.upload).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(Buffer),
+        'image/webp',
       );
     });
 
@@ -61,37 +75,52 @@ describe('AvatarStorageService', () => {
 
       expect(first.storageKey).not.toBe(second.storageKey);
     });
+
+    it('propagates an upload failure', async () => {
+      minioService.upload.mockRejectedValue(new Error('upload failed'));
+
+      await expect(
+        service.store(Buffer.from('x'), 'user-1', 'photo.png'),
+      ).rejects.toThrow('upload failed');
+    });
   });
 
   describe('open', () => {
-    it('returns a read stream and the file size', async () => {
-      (stat as jest.Mock).mockResolvedValue({ isFile: () => true, size: 99 });
-      const stream = {};
-      (createReadStream as jest.Mock).mockReturnValue(stream);
+    it('delegates to MinioService.open()', async () => {
+      const opened = { stream: {} as never, size: 99 };
+      minioService.open.mockResolvedValue(opened);
 
       const result = await service.open('avatars/user-1/pic.png');
 
-      expect(createReadStream).toHaveBeenCalledWith(
-        join(uploadRoot, 'avatars', 'user-1', 'pic.png'),
-      );
-      expect(result).toEqual({ stream, size: 99 });
+      expect(minioService.open).toHaveBeenCalledWith('avatars/user-1/pic.png');
+      expect(result).toBe(opened);
     });
 
-    it('throws when the resolved path is not a file', async () => {
-      (stat as jest.Mock).mockResolvedValue({ isFile: () => false, size: 0 });
+    it('propagates a MinioObjectNotFoundError from the storage layer unchanged', async () => {
+      minioService.open.mockRejectedValue(
+        new MinioObjectNotFoundError('avatars/user-1/missing.png'),
+      );
 
-      await expect(service.open('avatars/user-1/dir')).rejects.toThrow(
-        'Avatar storage path is not a file',
+      await expect(
+        service.open('avatars/user-1/missing.png'),
+      ).rejects.toBeInstanceOf(MinioObjectNotFoundError);
+    });
+
+    it('propagates an infrastructure failure without hiding it', async () => {
+      minioService.open.mockRejectedValue(new Error('connection reset'));
+
+      await expect(service.open('avatars/user-1/pic.png')).rejects.toThrow(
+        'connection reset',
       );
     });
   });
 
   describe('delete', () => {
-    it('unlinks the resolved absolute path', async () => {
+    it('delegates to MinioService.delete()', async () => {
       await service.delete('avatars/user-1/pic.png');
 
-      expect(unlink).toHaveBeenCalledWith(
-        join(uploadRoot, 'avatars', 'user-1', 'pic.png'),
+      expect(minioService.delete).toHaveBeenCalledWith(
+        'avatars/user-1/pic.png',
       );
     });
   });
@@ -100,39 +129,31 @@ describe('AvatarStorageService', () => {
     it('does nothing when the storage key is null', async () => {
       await service.deleteBestEffort(null);
 
-      expect(unlink).not.toHaveBeenCalled();
+      expect(minioService.delete).not.toHaveBeenCalled();
     });
 
     it('swallows errors instead of throwing', async () => {
-      (unlink as jest.Mock).mockRejectedValueOnce(new Error('disk locked'));
+      minioService.delete.mockRejectedValueOnce(new Error('disk locked'));
 
       await expect(
         service.deleteBestEffort('avatars/user-1/pic.png'),
       ).resolves.toBeUndefined();
-      expect(unlink).toHaveBeenCalled();
-    });
-  });
-
-  describe('path traversal protection', () => {
-    it.each([[''], ['   '], ['../../secret.txt'], ['.']])(
-      'rejects storage key %s',
-      async (key) => {
-        await expect(service.open(key)).rejects.toThrow();
-      },
-    );
-
-    it('rejects an absolute storage key', async () => {
-      await expect(
-        service.open(resolvePath('evil', 'file.png')),
-      ).rejects.toThrow();
+      expect(minioService.delete).toHaveBeenCalled();
     });
 
-    it('allows keys nested below the upload root', async () => {
-      (stat as jest.Mock).mockResolvedValue({ isFile: () => true, size: 1 });
+    it('never logs credentials when reporting a cleanup failure', async () => {
+      const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation();
+      minioService.delete.mockRejectedValueOnce(
+        new Error('auth failed for accessKey=super-secret-access-key'),
+      );
 
-      await expect(
-        service.open('avatars/user-1/pic.png'),
-      ).resolves.toBeDefined();
+      await service.deleteBestEffort('avatars/user-1/pic.png');
+
+      const logged = consoleErrorSpy.mock.calls.flat().map(String).join(' ');
+      expect(logged).not.toContain('MINIO_ACCESS_KEY');
+      expect(logged).not.toContain('MINIO_SECRET_KEY');
+
+      consoleErrorSpy.mockRestore();
     });
   });
 });

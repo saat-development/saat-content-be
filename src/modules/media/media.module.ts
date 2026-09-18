@@ -8,11 +8,13 @@ import { MediaAsset } from './entities/media-asset.entity';
 import { MediaController } from './media.controller';
 import { MediaStorageService } from './media-storage.service';
 import { MediaService } from './media.service';
+import { MinioModule } from '../minio/minio.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([MediaAsset, CmsSection, SiteSetting, SeoSetting]),
     AuditLogsModule,
+    MinioModule,
   ],
   controllers: [MediaController],
   providers: [MediaService, MediaStorageService],

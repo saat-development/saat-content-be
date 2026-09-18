@@ -1,31 +1,9 @@
-import { ReadStream } from 'fs';
-import { join, resolve as resolvePath } from 'path';
-
+import { Logger } from '@nestjs/common';
 import { MediaProject } from '../../common/enums/media-project.enum';
+import { MinioObjectNotFoundError } from '../minio/minio-object-not-found.error';
+import type { MinioService } from '../minio/minio.service';
 import { MediaStorageService, StagedMediaFile } from './media-storage.service';
 import { UploadedMediaFile } from './interfaces/uploaded-media-file.interface';
-
-const uploadRoot = resolvePath('media-uploads-test-root');
-
-jest.mock('fs/promises', () => ({
-  mkdir: jest.fn(),
-  stat: jest.fn(),
-  unlink: jest.fn().mockResolvedValue(undefined),
-  writeFile: jest.fn().mockResolvedValue(undefined),
-  rename: jest.fn().mockResolvedValue(undefined),
-}));
-
-jest.mock('fs', () => ({
-  ...jest.requireActual('fs'),
-  createReadStream: jest.fn(),
-}));
-
-jest.mock('../../config/media-storage.config', () => ({
-  getMediaUploadDirectory: jest.fn(() => uploadRoot),
-}));
-
-import { createReadStream } from 'fs';
-import { mkdir, stat, unlink, writeFile, rename } from 'fs/promises';
 
 function makeFile(
   overrides: Partial<UploadedMediaFile> = {},
@@ -39,40 +17,52 @@ function makeFile(
   };
 }
 
+type FakeMinioService = {
+  upload: jest.Mock;
+  open: jest.Mock;
+  delete: jest.Mock;
+  exists: jest.Mock;
+  copy: jest.Mock;
+};
+
+function makeMinioService(): FakeMinioService {
+  return {
+    upload: jest.fn().mockResolvedValue(undefined),
+    open: jest.fn(),
+    delete: jest.fn().mockResolvedValue(undefined),
+    exists: jest.fn().mockResolvedValue(false),
+    copy: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
 describe('MediaStorageService', () => {
+  let minioService: FakeMinioService;
   let service: MediaStorageService;
 
   beforeEach(() => {
-    jest.clearAllMocks();
-    service = new MediaStorageService();
+    minioService = makeMinioService();
+    service = new MediaStorageService(minioService as unknown as MinioService);
+    jest.useFakeTimers({ now: new Date('2026-03-15T10:00:00Z') });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   describe('store', () => {
     it('writes the file under a project/year/month path keyed by media id', async () => {
-      jest.useFakeTimers({ now: new Date('2026-03-15T10:00:00Z') });
+      const result = await service.store(
+        makeFile(),
+        MediaProject.WATER,
+        'media-1',
+      );
 
-      try {
-        const result = await service.store(
-          makeFile(),
-          MediaProject.WATER,
-          'media-1',
-        );
-
-        expect(result.storageKey).toBe('water/2026/03/media-1.png');
-        expect(writeFile).toHaveBeenCalledWith(
-          join(uploadRoot, 'water', '2026', '03', 'media-1.png'),
-          expect.any(Buffer),
-          { flag: 'wx' },
-        );
-        expect(mkdir).toHaveBeenCalledWith(
-          join(uploadRoot, 'water', '2026', '03'),
-          {
-            recursive: true,
-          },
-        );
-      } finally {
-        jest.useRealTimers();
-      }
+      expect(result.storageKey).toBe('water/2026/03/media-1.png');
+      expect(minioService.upload).toHaveBeenCalledWith(
+        'water/2026/03/media-1.png',
+        expect.any(Buffer),
+        'image/png',
+      );
     });
 
     it('lowercases the project segment and keeps the original extension casing lowered', async () => {
@@ -82,45 +72,37 @@ describe('MediaStorageService', () => {
         'media-2',
       );
 
-      expect(result.storageKey).toBe(
-        'wash/' +
-          new Date().getUTCFullYear() +
-          '/' +
-          String(new Date().getUTCMonth() + 1).padStart(2, '0') +
-          '/media-2.mp4',
+      expect(result.storageKey).toBe('wash/2026/03/media-2.mp4');
+    });
+
+    it('propagates an upload failure (e.g. overwrite protection) from MinioService', async () => {
+      minioService.upload.mockRejectedValue(
+        new Error('Object already exists at key "water/2026/03/media-1.png".'),
       );
+
+      await expect(
+        service.store(makeFile(), MediaProject.WATER, 'media-1'),
+      ).rejects.toThrow(/already exists/);
     });
   });
 
   describe('stageFile', () => {
-    it('writes to a temporary staging path and returns unique storage key with UUID', async () => {
-      jest.useFakeTimers({ now: new Date('2026-03-15T10:00:00Z') });
+    it('writes to a staging key distinct from the final replacement key', async () => {
+      const result = await service.stageFile(
+        makeFile(),
+        MediaProject.WATER,
+        'media-1',
+      );
 
-      try {
-        const result = await service.stageFile(
-          makeFile(),
-          MediaProject.WATER,
-          'media-1',
-        );
-
-        expect(result.storageKey).toMatch(
-          /^water\/2026\/03\/media-1-[0-9a-f-]{36}\.png$/,
-        );
-        expect(result.temporaryPath).toContain('.staging-');
-        expect(writeFile).toHaveBeenCalledWith(
-          expect.stringContaining('.staging-'),
-          expect.any(Buffer),
-          { flag: 'wx' },
-        );
-        expect(mkdir).toHaveBeenCalledWith(
-          join(uploadRoot, 'water', '2026', '03'),
-          {
-            recursive: true,
-          },
-        );
-      } finally {
-        jest.useRealTimers();
-      }
+      expect(result.storageKey).toMatch(
+        /^water\/2026\/03\/media-1-[0-9a-f-]{36}\.png$/,
+      );
+      expect(result.stagingKey).toContain('.staging-');
+      expect(minioService.upload).toHaveBeenCalledWith(
+        result.stagingKey,
+        expect.any(Buffer),
+        'image/png',
+      );
     });
 
     it('uses the file extension from the uploaded file', async () => {
@@ -134,78 +116,143 @@ describe('MediaStorageService', () => {
         /^wash\/\d{4}\/\d{2}\/media-2-[0-9a-f-]{36}\.webp$/,
       );
     });
+
+    it('propagates a staging upload failure', async () => {
+      minioService.upload.mockRejectedValue(new Error('upload failed'));
+
+      await expect(
+        service.stageFile(makeFile(), MediaProject.WATER, 'media-1'),
+      ).rejects.toThrow('upload failed');
+    });
   });
 
   describe('promoteStagedFile', () => {
-    it('renames staged file to target and does NOT delete old file', async () => {
+    it('copies staging to final key, marks promoted, then removes staging', async () => {
+      const callOrder: string[] = [];
+      minioService.copy.mockImplementation(() => {
+        callOrder.push('copy');
+        return Promise.resolve(undefined);
+      });
+      minioService.delete.mockImplementation(() => {
+        callOrder.push('delete');
+        return Promise.resolve(undefined);
+      });
+
       const staged: StagedMediaFile = {
         storageKey: 'water/2026/03/media-1-abc.png',
-        temporaryPath: join(
-          uploadRoot,
-          'water',
-          '2026',
-          '03',
-          'media-1-abc.png.staging-abc',
-        ),
+        stagingKey: 'water/2026/03/media-1-abc.png.staging-abc',
       };
 
       await service.promoteStagedFile(staged);
 
-      expect(rename).toHaveBeenCalledWith(
-        staged.temporaryPath,
-        join(uploadRoot, 'water', '2026', '03', 'media-1-abc.png'),
+      expect(minioService.copy).toHaveBeenCalledWith(
+        staged.stagingKey,
+        staged.storageKey,
       );
-      expect(unlink).not.toHaveBeenCalled();
+      expect(staged.promoted).toBe(true);
+      expect(minioService.delete).toHaveBeenCalledWith(staged.stagingKey);
+      expect(callOrder).toEqual(['copy', 'delete']);
     });
 
-    it('does not delete old file even when different', async () => {
+    it('does not set promoted and does not remove staging when copy fails', async () => {
+      minioService.copy.mockRejectedValue(new Error('copy failed'));
+
       const staged: StagedMediaFile = {
         storageKey: 'water/2026/03/media-1-abc.png',
-        temporaryPath: join(
-          uploadRoot,
-          'water',
-          '2026',
-          '03',
-          'media-1-abc.png.staging-abc',
-        ),
+        stagingKey: 'water/2026/03/media-1-abc.png.staging-abc',
+      };
+
+      await expect(service.promoteStagedFile(staged)).rejects.toThrow(
+        'copy failed',
+      );
+      expect(staged.promoted).toBeUndefined();
+      expect(minioService.delete).not.toHaveBeenCalled();
+    });
+
+    it('resolves successfully and keeps promoted=true when staging cleanup fails after a successful copy', async () => {
+      minioService.delete.mockRejectedValue(new Error('connection reset'));
+
+      const staged: StagedMediaFile = {
+        storageKey: 'water/2026/03/media-1-abc.png',
+        stagingKey: 'water/2026/03/media-1-abc.png.staging-abc',
+      };
+
+      await expect(service.promoteStagedFile(staged)).resolves.toBeUndefined();
+      expect(staged.promoted).toBe(true);
+    });
+
+    it('does not roll back (delete) the final object when staging cleanup fails', async () => {
+      minioService.delete.mockRejectedValue(new Error('connection reset'));
+
+      const staged: StagedMediaFile = {
+        storageKey: 'water/2026/03/media-1-abc.png',
+        stagingKey: 'water/2026/03/media-1-abc.png.staging-abc',
       };
 
       await service.promoteStagedFile(staged);
 
-      expect(unlink).not.toHaveBeenCalled();
+      expect(minioService.delete).toHaveBeenCalledTimes(1);
+      expect(minioService.delete).toHaveBeenCalledWith(staged.stagingKey);
+      expect(minioService.delete).not.toHaveBeenCalledWith(staged.storageKey);
+    });
+
+    it('logs a safe warning when staging cleanup fails after a successful copy', async () => {
+      const errorLogSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation();
+      minioService.delete.mockRejectedValue(new Error('connection reset'));
+
+      const staged: StagedMediaFile = {
+        storageKey: 'water/2026/03/media-1-abc.png',
+        stagingKey: 'water/2026/03/media-1-abc.png.staging-abc',
+      };
+
+      await service.promoteStagedFile(staged);
+
+      expect(errorLogSpy).toHaveBeenCalled();
+      errorLogSpy.mockRestore();
+    });
+
+    it('never logs credentials in the staging-cleanup-failure log', async () => {
+      const errorLogSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation();
+      minioService.delete.mockRejectedValue(
+        new Error('auth rejected for accessKey=super-secret-access-key'),
+      );
+
+      const staged: StagedMediaFile = {
+        storageKey: 'water/2026/03/media-1-abc.png',
+        stagingKey: 'water/2026/03/media-1-abc.png.staging-abc',
+      };
+
+      await service.promoteStagedFile(staged);
+
+      const logged = errorLogSpy.mock.calls.flat().map(String).join(' ');
+      expect(logged).not.toContain('MINIO_ACCESS_KEY');
+      expect(logged).not.toContain('MINIO_SECRET_KEY');
+      errorLogSpy.mockRestore();
     });
   });
 
   describe('cleanupStagedFile', () => {
-    it('unlinks the temporary path', async () => {
+    it('deletes the staging key', async () => {
       const staged: StagedMediaFile = {
         storageKey: 'water/2026/03/media-1-abc.png',
-        temporaryPath: join(
-          uploadRoot,
-          'water',
-          '2026',
-          '03',
-          'media-1-abc.png.staging-abc',
-        ),
+        stagingKey: 'water/2026/03/media-1-abc.png.staging-abc',
       };
 
       await service.cleanupStagedFile(staged);
 
-      expect(unlink).toHaveBeenCalledWith(staged.temporaryPath);
+      expect(minioService.delete).toHaveBeenCalledWith(staged.stagingKey);
     });
 
     it('swallows errors', async () => {
+      minioService.delete.mockRejectedValueOnce(new Error('disk locked'));
       const staged: StagedMediaFile = {
         storageKey: 'water/2026/03/media-1-abc.png',
-        temporaryPath: join(
-          uploadRoot,
-          'water',
-          '2026',
-          '03',
-          'media-1-abc.png.staging-abc',
-        ),
+        stagingKey: 'water/2026/03/media-1-abc.png.staging-abc',
       };
-      (unlink as jest.Mock).mockRejectedValueOnce(new Error('disk locked'));
 
       await expect(service.cleanupStagedFile(staged)).resolves.toBeUndefined();
     });
@@ -215,81 +262,59 @@ describe('MediaStorageService', () => {
     it('deletes the old file after successful commit', async () => {
       await service.deleteOldFileAfterCommit('water/2026/02/media-1.png');
 
-      expect(unlink).toHaveBeenCalledWith(
-        join(uploadRoot, 'water', '2026', '02', 'media-1.png'),
+      expect(minioService.delete).toHaveBeenCalledWith(
+        'water/2026/02/media-1.png',
       );
     });
 
     it('does nothing when oldStorageKey is null', async () => {
       await service.deleteOldFileAfterCommit(null);
 
-      expect(unlink).not.toHaveBeenCalled();
+      expect(minioService.delete).not.toHaveBeenCalled();
     });
 
     it('swallows errors and logs them', async () => {
-      (unlink as jest.Mock).mockRejectedValueOnce(new Error('disk locked'));
+      minioService.delete.mockRejectedValueOnce(new Error('disk locked'));
 
       await expect(
         service.deleteOldFileAfterCommit('water/2026/02/media-1.png'),
       ).resolves.toBeUndefined();
 
-      expect(unlink).toHaveBeenCalled();
+      expect(minioService.delete).toHaveBeenCalled();
     });
   });
 
   describe('open', () => {
-    it('returns a read stream and the file size', async () => {
-      (stat as jest.Mock).mockResolvedValue({ isFile: () => true, size: 42 });
-      const stream = {} as ReadStream;
-      (createReadStream as jest.Mock).mockReturnValue(stream);
+    it('delegates to MinioService.open()', async () => {
+      const opened = { stream: {} as never, size: 42 };
+      minioService.open.mockResolvedValue(opened);
 
       const result = await service.open('water/2026/03/media-1.png');
 
-      expect(createReadStream).toHaveBeenCalledWith(
-        join(uploadRoot, 'water', '2026', '03', 'media-1.png'),
+      expect(minioService.open).toHaveBeenCalledWith(
+        'water/2026/03/media-1.png',
       );
-      expect(result).toEqual({ stream, size: 42 });
+      expect(result).toBe(opened);
     });
 
-    it('throws when the resolved path is not a file', async () => {
-      (stat as jest.Mock).mockResolvedValue({ isFile: () => false, size: 0 });
-
-      await expect(service.open('water/dir')).rejects.toThrow(
-        'Media storage path is not a file',
+    it('propagates a MinioObjectNotFoundError unchanged', async () => {
+      minioService.open.mockRejectedValue(
+        new MinioObjectNotFoundError('water/2026/03/missing.png'),
       );
+
+      await expect(
+        service.open('water/2026/03/missing.png'),
+      ).rejects.toBeInstanceOf(MinioObjectNotFoundError);
     });
   });
 
   describe('delete', () => {
-    it('unlinks the resolved absolute path', async () => {
+    it('delegates to MinioService.delete()', async () => {
       await service.delete('wash/2026/01/media-2.webp');
 
-      expect(unlink).toHaveBeenCalledWith(
-        join(uploadRoot, 'wash', '2026', '01', 'media-2.webp'),
+      expect(minioService.delete).toHaveBeenCalledWith(
+        'wash/2026/01/media-2.webp',
       );
-    });
-  });
-
-  describe('path traversal protection', () => {
-    it.each([[''], ['   '], ['../../secret.txt'], ['.']])(
-      'rejects storage key %s',
-      async (key) => {
-        await expect(service.open(key)).rejects.toThrow();
-      },
-    );
-
-    it('rejects an absolute storage key', async () => {
-      await expect(
-        service.open(resolvePath('evil', 'file.png')),
-      ).rejects.toThrow();
-    });
-
-    it('allows keys nested below the upload root', async () => {
-      (stat as jest.Mock).mockResolvedValue({ isFile: () => true, size: 1 });
-
-      await expect(
-        service.open('water/2026/03/media-1.png'),
-      ).resolves.toBeDefined();
     });
   });
 });

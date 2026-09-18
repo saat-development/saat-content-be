@@ -7,6 +7,7 @@ import {
   MediaStorageService,
   OpenedMediaFile,
 } from '../media/media-storage.service';
+import { MinioObjectNotFoundError } from '../minio/minio-object-not-found.error';
 import { PublicMediaDto } from './dto/public-media.dto';
 import sharp from 'sharp';
 
@@ -87,11 +88,7 @@ export class PublicMediaService {
         file,
       };
     } catch (error: unknown) {
-      if (
-        error instanceof Error &&
-        'code' in error &&
-        error.code === 'ENOENT'
-      ) {
+      if (error instanceof MinioObjectNotFoundError) {
         throw new NotFoundException('Media file not found');
       }
 
@@ -162,7 +159,17 @@ export class PublicMediaService {
       };
     }
 
-    const file = await this.mediaStorageService.open(media.storageKey);
+    let file: OpenedMediaFile;
+    try {
+      file = await this.mediaStorageService.open(media.storageKey);
+    } catch (error: unknown) {
+      if (error instanceof MinioObjectNotFoundError) {
+        throw new NotFoundException('Media file not found');
+      }
+
+      throw error;
+    }
+
     const chunks: Buffer[] = [];
 
     for await (const chunk of file.stream) {

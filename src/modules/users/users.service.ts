@@ -6,6 +6,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { MinioObjectNotFoundError } from '../minio/minio-object-not-found.error';
 import {
   AvatarStorageService,
   OpenedAvatarFile,
@@ -122,6 +123,7 @@ export class UsersService {
       file.buffer,
       userId,
       file.originalname,
+      mimeType,
     );
 
     let oldStorageKey: string | null = null;
@@ -222,9 +224,17 @@ export class UsersService {
       throw new NotFoundException('No avatar set for this account');
     }
 
-    const file = await this.avatarStorageService.open(user.avatarStorageKey);
+    try {
+      const file = await this.avatarStorageService.open(user.avatarStorageKey);
 
-    return { file, mimeType: user.avatarMimeType };
+      return { file, mimeType: user.avatarMimeType };
+    } catch (error: unknown) {
+      if (error instanceof MinioObjectNotFoundError) {
+        throw new NotFoundException('No avatar set for this account');
+      }
+
+      throw error;
+    }
   }
 
   private validateAvatarFile(uploadedFile: UploadedAvatarFile | undefined): {

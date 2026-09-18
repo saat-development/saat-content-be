@@ -1,9 +1,19 @@
+jest.mock('sharp', () => {
+  const sharpMock = jest.fn(() => ({
+    resize: jest.fn().mockReturnThis(),
+    webp: jest.fn().mockReturnThis(),
+    toBuffer: jest.fn().mockResolvedValue(Buffer.from('thumbnail-bytes')),
+  }));
+  return { __esModule: true, default: sharpMock };
+});
+
 import { NotFoundException } from '@nestjs/common';
 import { IsNull, Repository } from 'typeorm';
 
 import { MediaProject } from '../../common/enums/media-project.enum';
 import { MediaType } from '../../common/enums/media-type.enum';
 import { MediaAsset } from '../media/entities/media-asset.entity';
+import { MinioObjectNotFoundError } from '../minio/minio-object-not-found.error';
 import {
   MediaStorageService,
   OpenedMediaFile,
@@ -28,6 +38,8 @@ function makeMediaAsset(overrides: Partial<MediaAsset> = {}): MediaAsset {
     caption: 'Brand logo',
     storageKey: 'water/logo.png',
     deletedAt: null,
+    createdAt: new Date('2026-01-01T00:00:00Z'),
+    updatedAt: null,
     ...overrides,
   } as MediaAsset;
 }
@@ -125,10 +137,10 @@ describe('PublicMediaService', () => {
       expect(result.file).toBe(openedFile);
     });
 
-    it('throws NotFoundException when the file is missing on disk (ENOENT)', async () => {
+    it('throws NotFoundException when the object is missing from MinIO', async () => {
       mediaRepo.findOne.mockResolvedValue(makeMediaAsset());
       storage.open.mockRejectedValue(
-        Object.assign(new Error('nope'), { code: 'ENOENT' }),
+        new MinioObjectNotFoundError('water/logo.png'),
       );
 
       await expect(service.getFile('media-1')).rejects.toThrow(
@@ -150,6 +162,70 @@ describe('PublicMediaService', () => {
         NotFoundException,
       );
       expect(storage.open).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getThumbnail', () => {
+    function makeOpenedFile(chunks: Buffer[]) {
+      return {
+        size: chunks.reduce((total, chunk) => total + chunk.length, 0),
+        stream: {
+          [Symbol.asyncIterator]: async function* () {
+            for (const chunk of chunks) {
+              yield chunk;
+            }
+          },
+        } as unknown as OpenedMediaFile['stream'],
+      };
+    }
+
+    it('generates a thumbnail normally when the object exists', async () => {
+      mediaRepo.findOne.mockResolvedValue(makeMediaAsset());
+      storage.open.mockResolvedValue(
+        makeOpenedFile([Buffer.from('image-bytes')]),
+      );
+
+      const result = await service.getThumbnail('media-1');
+
+      expect(storage.open).toHaveBeenCalledWith('water/logo.png');
+      expect(result.mimeType).toBe('image/webp');
+      expect(result.buffer).toEqual(Buffer.from('thumbnail-bytes'));
+      expect(result.etag).toEqual(expect.any(String));
+    });
+
+    it('throws NotFoundException when the physical object is missing from MinIO', async () => {
+      mediaRepo.findOne.mockResolvedValue(makeMediaAsset());
+      storage.open.mockRejectedValue(
+        new MinioObjectNotFoundError('water/logo.png'),
+      );
+
+      await expect(service.getThumbnail('media-1')).rejects.toThrow(
+        new NotFoundException('Media file not found'),
+      );
+    });
+
+    it('propagates a MinIO infrastructure error without converting it to 404', async () => {
+      mediaRepo.findOne.mockResolvedValue(makeMediaAsset());
+      storage.open.mockRejectedValue(
+        Object.assign(new Error('connect ECONNREFUSED'), {
+          code: 'ECONNREFUSED',
+        }),
+      );
+
+      await expect(service.getThumbnail('media-1')).rejects.toThrow(
+        'connect ECONNREFUSED',
+      );
+    });
+
+    it('does not convert an access-denied error into a 404', async () => {
+      mediaRepo.findOne.mockResolvedValue(makeMediaAsset());
+      storage.open.mockRejectedValue(
+        Object.assign(new Error('access denied'), { code: 'AccessDenied' }),
+      );
+
+      await expect(service.getThumbnail('media-1')).rejects.toThrow(
+        'access denied',
+      );
     });
   });
 });

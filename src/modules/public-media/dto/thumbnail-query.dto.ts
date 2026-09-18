@@ -7,6 +7,7 @@ import {
   Min,
   ValidatorConstraint,
   ValidatorConstraintInterface,
+  ValidationArguments,
   Validate,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
@@ -15,9 +16,10 @@ const MAX_THUMBNAIL_PIXELS = 4_000_000;
 
 @ValidatorConstraint({ name: 'thumbnailDimension', async: false })
 class ThumbnailDimensionValidator implements ValidatorConstraintInterface {
-  validate(value: { w?: number; h?: number }): boolean {
-    const w = value.w ?? 300;
-    const h = value.h ?? 300;
+  validate(_value: unknown, args: ValidationArguments): boolean {
+    const dto = args.object as { w?: number; h?: number };
+    const w = dto.w ?? 300;
+    const h = dto.h ?? 300;
     return w * h <= MAX_THUMBNAIL_PIXELS;
   }
 

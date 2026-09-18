@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Repository } from 'typeorm';
 
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { MinioObjectNotFoundError } from '../minio/minio-object-not-found.error';
 import { AvatarStorageService } from './avatar-storage.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { User } from './entities/user.entity';
@@ -230,6 +231,7 @@ describe('UsersService', () => {
         expect.any(Buffer),
         'user-1',
         'avatar.png',
+        'image/png',
       );
       expect(managerUserRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ avatarStorageKey: 'avatars/user-1/new.png' }),
@@ -341,6 +343,34 @@ describe('UsersService', () => {
 
       await expect(service.getAvatarFile('missing')).rejects.toThrow(
         NotFoundException,
+      );
+    });
+
+    it('translates a MinioObjectNotFoundError from the storage layer into the existing avatar-not-found behavior', async () => {
+      userRepo.findOne.mockResolvedValue({
+        id: 'user-1',
+        avatarStorageKey: 'avatars/user-1/pic.png',
+        avatarMimeType: 'image/png',
+      });
+      avatarStorage.open.mockRejectedValue(
+        new MinioObjectNotFoundError('avatars/user-1/pic.png'),
+      );
+
+      await expect(service.getAvatarFile('user-1')).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('does not hide an infrastructure failure from the storage layer', async () => {
+      userRepo.findOne.mockResolvedValue({
+        id: 'user-1',
+        avatarStorageKey: 'avatars/user-1/pic.png',
+        avatarMimeType: 'image/png',
+      });
+      avatarStorage.open.mockRejectedValue(new Error('connection reset'));
+
+      await expect(service.getAvatarFile('user-1')).rejects.toThrow(
+        'connection reset',
       );
     });
   });
