@@ -2,18 +2,18 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { setupSwagger } from './config/swagger.config';
+import { getAllowedOrigins } from './common/utils/allowed-origins.util';
+import { ConfiguredIoAdapter } from './common/adapters/configured-io.adapter';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
 
-  const allowedOrigins = (process.env.FRONTEND_URL ?? 'http://localhost:3000')
-    .split(',')
-    .map((origin) => origin.trim());
-
   app.enableCors({
-    origin: allowedOrigins,
+    origin: getAllowedOrigins(),
     credentials: true,
   });
+
+  app.useWebSocketAdapter(new ConfiguredIoAdapter(app));
 
   app.useGlobalPipes(
     new ValidationPipe({

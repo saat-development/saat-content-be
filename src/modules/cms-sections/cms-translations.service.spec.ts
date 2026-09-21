@@ -1,9 +1,12 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { QueryFailedError, Repository } from 'typeorm';
 
+import { ContentStatus } from '../../common/enums/content-status.enum';
 import { LanguageCode } from '../../common/enums/language-code.enum';
 import { ProjectCode } from '../../common/enums/project-code.enum';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { CmsUpdateAction } from '../realtime/cms-update-action.enum';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CmsTranslationsService } from './cms-translations.service';
 import { UpsertCmsTranslationDto } from './dto/upsert-cms-translation.dto';
 import { CmsSection } from './entities/cms-section.entity';
@@ -31,8 +34,18 @@ describe('CmsTranslationsService', () => {
   let managerTranslationRepo: Record<string, jest.Mock>;
   let managerSectionRepo: Record<string, jest.Mock>;
   let auditRecord: jest.Mock;
+  let emitCmsUpdated: jest.Mock;
 
-  const section = { id: 'section-1', project: ProjectCode.WATER } as CmsSection;
+  const section = {
+    id: 'section-1',
+    project: ProjectCode.WATER,
+    status: ContentStatus.DRAFT,
+  } as CmsSection;
+
+  const publishedSection = {
+    ...section,
+    status: ContentStatus.PUBLISHED,
+  } as CmsSection;
 
   beforeEach(() => {
     managerTranslationRepo = {
@@ -63,11 +76,13 @@ describe('CmsTranslationsService', () => {
 
     sectionRepo = { exists: jest.fn().mockResolvedValue(true) };
     auditRecord = jest.fn().mockResolvedValue(undefined);
+    emitCmsUpdated = jest.fn();
 
     service = new CmsTranslationsService(
       translationRepo as unknown as Repository<CmsSectionTranslation>,
       sectionRepo as unknown as Repository<CmsSection>,
       { record: auditRecord } as unknown as AuditLogsService,
+      { emitCmsUpdated } as unknown as RealtimeGateway,
     );
   });
 
@@ -243,6 +258,46 @@ describe('CmsTranslationsService', () => {
         service.upsert('section-1', LanguageCode.EN, dto, 'user-1'),
       ).rejects.toThrow('boom');
     });
+
+    it('emits cms:updated with translation-updated when the section is published', async () => {
+      managerSectionRepo.findOne.mockResolvedValue(publishedSection);
+      managerTranslationRepo.findOne.mockResolvedValue(null);
+
+      await service.upsert('section-1', LanguageCode.EN, dto, 'user-1');
+
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: publishedSection.project,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.TRANSLATION_UPDATED,
+      });
+    });
+
+    it('does not emit when the section is a draft', async () => {
+      managerSectionRepo.findOne.mockResolvedValue(section);
+      managerTranslationRepo.findOne.mockResolvedValue(null);
+
+      await service.upsert('section-1', LanguageCode.EN, dto, 'user-1');
+
+      expect(emitCmsUpdated).not.toHaveBeenCalled();
+    });
+
+    it('does not fail the save when the socket emission throws', async () => {
+      managerSectionRepo.findOne.mockResolvedValue(publishedSection);
+      managerTranslationRepo.findOne.mockResolvedValue(null);
+      emitCmsUpdated.mockImplementationOnce(() => {
+        throw new Error('socket down');
+      });
+
+      const result = await service.upsert(
+        'section-1',
+        LanguageCode.EN,
+        dto,
+        'user-1',
+      );
+
+      expect(result.title).toBe(dto.title);
+      expect(emitCmsUpdated).toHaveBeenCalled();
+    });
   });
 
   describe('remove', () => {
@@ -281,6 +336,88 @@ describe('CmsTranslationsService', () => {
       await expect(
         service.remove('section-1', LanguageCode.KM, 'user-1'),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('emits cms:updated with translation-deleted when deleting from a published WASH section', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...publishedSection,
+        project: ProjectCode.WASH,
+      });
+      managerTranslationRepo.findOne.mockResolvedValue({
+        sectionId: 'section-1',
+        language: LanguageCode.EN,
+      });
+
+      await service.remove('section-1', LanguageCode.EN, 'user-1');
+
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: ProjectCode.WASH,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.TRANSLATION_DELETED,
+      });
+    });
+
+    it('emits cms:updated with translation-deleted when deleting from a published WATER section', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...publishedSection,
+        project: ProjectCode.WATER,
+      });
+      managerTranslationRepo.findOne.mockResolvedValue({
+        sectionId: 'section-1',
+        language: LanguageCode.EN,
+      });
+
+      await service.remove('section-1', LanguageCode.EN, 'user-1');
+
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: ProjectCode.WATER,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.TRANSLATION_DELETED,
+      });
+    });
+
+    it('does not emit when deleting a translation from a draft section', async () => {
+      managerSectionRepo.findOne.mockResolvedValue(section);
+      managerTranslationRepo.findOne.mockResolvedValue({
+        sectionId: 'section-1',
+        language: LanguageCode.EN,
+      });
+
+      await service.remove('section-1', LanguageCode.EN, 'user-1');
+
+      expect(emitCmsUpdated).not.toHaveBeenCalled();
+    });
+
+    it('does not emit when the delete fails', async () => {
+      managerSectionRepo.findOne.mockResolvedValue(publishedSection);
+      managerTranslationRepo.findOne.mockResolvedValue({
+        sectionId: 'section-1',
+        language: LanguageCode.EN,
+      });
+      managerTranslationRepo.remove.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(
+        service.remove('section-1', LanguageCode.EN, 'user-1'),
+      ).rejects.toThrow('db down');
+
+      expect(emitCmsUpdated).not.toHaveBeenCalled();
+    });
+
+    it('does not fail the deletion when the socket emission throws', async () => {
+      managerSectionRepo.findOne.mockResolvedValue(publishedSection);
+      managerTranslationRepo.findOne.mockResolvedValue({
+        sectionId: 'section-1',
+        language: LanguageCode.EN,
+      });
+      emitCmsUpdated.mockImplementationOnce(() => {
+        throw new Error('socket down');
+      });
+
+      await expect(
+        service.remove('section-1', LanguageCode.EN, 'user-1'),
+      ).resolves.toBeUndefined();
+
+      expect(emitCmsUpdated).toHaveBeenCalled();
     });
   });
 });

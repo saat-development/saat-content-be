@@ -11,6 +11,8 @@ import { MediaType } from '../../common/enums/media-type.enum';
 import { ProjectCode } from '../../common/enums/project-code.enum';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { MediaAsset } from '../media/entities/media-asset.entity';
+import { CmsUpdateAction } from '../realtime/cms-update-action.enum';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CmsService } from './cms-sections.service';
 import { CreateCmsSectionDto } from './dto/create-cms-section.dto';
 import { GetCmsSectionsQueryDto } from './dto/get-cms-sections-query.dto';
@@ -49,6 +51,7 @@ describe('CmsService', () => {
   let managerMediaRepo: Record<string, jest.Mock>;
   let manager: ReturnType<typeof buildManager>;
   let auditRecord: jest.Mock;
+  let emitCmsUpdated: jest.Mock;
   let lastSaved: Partial<CmsSection> | undefined;
 
   const baseSection: Partial<CmsSection> = {
@@ -103,11 +106,13 @@ describe('CmsService', () => {
     };
 
     auditRecord = jest.fn().mockResolvedValue(undefined);
+    emitCmsUpdated = jest.fn();
 
     service = new CmsService(
       sectionRepo as unknown as Repository<CmsSection>,
       managerMediaRepo as unknown as Repository<MediaAsset>,
       { record: auditRecord } as unknown as AuditLogsService,
+      { emitCmsUpdated } as unknown as RealtimeGateway,
     );
   });
 
@@ -374,6 +379,129 @@ describe('CmsService', () => {
         ),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('emits cms:updated with action "updated" when the section is already published', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        status: ContentStatus.PUBLISHED,
+      });
+
+      await service.update('section-1', { sectionType: 'CTA' }, 'user-1');
+
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: baseSection.project,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.UPDATED,
+      });
+    });
+
+    it('does not emit cms:updated when the section is a draft', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({ ...baseSection });
+
+      await service.update('section-1', { sectionType: 'CTA' }, 'user-1');
+
+      expect(emitCmsUpdated).not.toHaveBeenCalled();
+    });
+
+    it('emits once when a published section is updated without a project change', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        project: ProjectCode.WASH,
+        status: ContentStatus.PUBLISHED,
+      });
+
+      await service.update('section-1', { sectionType: 'CTA' }, 'user-1');
+
+      expect(emitCmsUpdated).toHaveBeenCalledTimes(1);
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: ProjectCode.WASH,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.UPDATED,
+      });
+    });
+
+    it('emits to both WASH and WATER when a published section moves WASH -> WATER', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        project: ProjectCode.WASH,
+        status: ContentStatus.PUBLISHED,
+      });
+
+      await service.update(
+        'section-1',
+        { project: ProjectCode.WATER },
+        'user-1',
+      );
+
+      expect(emitCmsUpdated).toHaveBeenCalledTimes(2);
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: ProjectCode.WASH,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.UPDATED,
+      });
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: ProjectCode.WATER,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.UPDATED,
+      });
+    });
+
+    it('emits to both WATER and WASH when a published section moves WATER -> WASH', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        project: ProjectCode.WATER,
+        status: ContentStatus.PUBLISHED,
+      });
+
+      await service.update(
+        'section-1',
+        { project: ProjectCode.WASH },
+        'user-1',
+      );
+
+      expect(emitCmsUpdated).toHaveBeenCalledTimes(2);
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: ProjectCode.WATER,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.UPDATED,
+      });
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: ProjectCode.WASH,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.UPDATED,
+      });
+    });
+
+    it('does not emit when a draft section moves projects', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        project: ProjectCode.WASH,
+        status: ContentStatus.DRAFT,
+      });
+
+      await service.update(
+        'section-1',
+        { project: ProjectCode.WATER },
+        'user-1',
+      );
+
+      expect(emitCmsUpdated).not.toHaveBeenCalled();
+    });
+
+    it('does not emit when the update transaction fails', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        project: ProjectCode.WASH,
+        status: ContentStatus.PUBLISHED,
+      });
+      managerSectionRepo.save.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(
+        service.update('section-1', { project: ProjectCode.WATER }, 'user-1'),
+      ).rejects.toThrow('db down');
+
+      expect(emitCmsUpdated).not.toHaveBeenCalled();
+    });
   });
 
   describe('updateStatus', () => {
@@ -416,6 +544,134 @@ describe('CmsService', () => {
         ),
       ).rejects.toThrow(NotFoundException);
     });
+
+    it('emits "published" when a draft section is published', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        status: ContentStatus.DRAFT,
+      });
+
+      await service.updateStatus(
+        'section-1',
+        { status: ContentStatus.PUBLISHED },
+        'user-1',
+      );
+
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: baseSection.project,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.PUBLISHED,
+      });
+    });
+
+    it('does not emit when the publish transaction fails', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        status: ContentStatus.DRAFT,
+      });
+      managerSectionRepo.save.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(
+        service.updateStatus(
+          'section-1',
+          { status: ContentStatus.PUBLISHED },
+          'user-1',
+        ),
+      ).rejects.toThrow('db down');
+
+      expect(emitCmsUpdated).not.toHaveBeenCalled();
+    });
+
+    it('emits "hidden" when a published section is hidden', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        status: ContentStatus.PUBLISHED,
+      });
+
+      await service.updateStatus(
+        'section-1',
+        { status: ContentStatus.HIDDEN },
+        'user-1',
+      );
+
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: baseSection.project,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.HIDDEN,
+      });
+    });
+
+    it('emits "archived" when a published section is archived', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        status: ContentStatus.PUBLISHED,
+      });
+
+      await service.updateStatus(
+        'section-1',
+        { status: ContentStatus.ARCHIVED },
+        'user-1',
+      );
+
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: baseSection.project,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.ARCHIVED,
+      });
+    });
+
+    it('emits "published" when a hidden section is republished', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        status: ContentStatus.HIDDEN,
+      });
+
+      await service.updateStatus(
+        'section-1',
+        { status: ContentStatus.PUBLISHED },
+        'user-1',
+      );
+
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: baseSection.project,
+        sectionId: 'section-1',
+        action: CmsUpdateAction.PUBLISHED,
+      });
+    });
+
+    it('does not emit when a draft section is hidden', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        status: ContentStatus.DRAFT,
+      });
+
+      await service.updateStatus(
+        'section-1',
+        { status: ContentStatus.HIDDEN },
+        'user-1',
+      );
+
+      expect(emitCmsUpdated).not.toHaveBeenCalled();
+    });
+
+    it('does not fail the update when the socket emission throws', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        status: ContentStatus.DRAFT,
+      });
+      emitCmsUpdated.mockImplementationOnce(() => {
+        throw new Error('socket down');
+      });
+
+      const result = await service.updateStatus(
+        'section-1',
+        { status: ContentStatus.PUBLISHED },
+        'user-1',
+      );
+
+      expect(result.status).toBe(ContentStatus.PUBLISHED);
+      expect(emitCmsUpdated).toHaveBeenCalled();
+    });
   });
 
   describe('reorder', () => {
@@ -457,11 +713,22 @@ describe('CmsService', () => {
       );
     });
 
+    /** Stubs the transaction's per-item locked lookup (manager.getRepository(CmsSection).findOne)
+     * to resolve from the same section snapshot used for the pre-transaction validation fetch. */
+    function mockLockedLookup(sections: Partial<CmsSection>[]) {
+      managerSectionRepo.findOne.mockImplementation(
+        async ({ where: { id } }: { where: { id: string } }) =>
+          sections.find((section) => section.id === id) ?? null,
+      );
+    }
+
     it('updates display orders and returns ordered sections', async () => {
-      sectionRepo.findBy.mockResolvedValue([
+      const sections = [
         { ...baseSection, id: 'a' },
         { ...baseSection, id: 'b' },
-      ]);
+      ];
+      sectionRepo.findBy.mockResolvedValue(sections);
+      mockLockedLookup(sections);
       sectionRepo.find.mockResolvedValue([
         { ...baseSection, id: 'a', displayOrder: 0 },
         { ...baseSection, id: 'b', displayOrder: 1 },
@@ -480,6 +747,174 @@ describe('CmsService', () => {
         manager,
       );
       expect(result).toHaveLength(2);
+    });
+
+    it('emits cms:updated for WASH when a reordered WASH section is published', async () => {
+      const washDto: ReorderCmsSectionsDto = {
+        project: ProjectCode.WASH,
+        pageKey: 'home',
+        items,
+      };
+      const sections = [
+        {
+          ...baseSection,
+          id: 'a',
+          project: ProjectCode.WASH,
+          status: ContentStatus.PUBLISHED,
+        },
+        {
+          ...baseSection,
+          id: 'b',
+          project: ProjectCode.WASH,
+          status: ContentStatus.DRAFT,
+        },
+      ];
+      sectionRepo.findBy.mockResolvedValue(sections);
+      mockLockedLookup(sections);
+      sectionRepo.find.mockResolvedValue([]);
+
+      await service.reorder(washDto, 'user-1');
+
+      expect(emitCmsUpdated).toHaveBeenCalledTimes(1);
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: ProjectCode.WASH,
+        action: CmsUpdateAction.REORDERED,
+      });
+    });
+
+    it('emits cms:updated for WATER when a reordered WATER section is published', async () => {
+      const sections = [
+        {
+          ...baseSection,
+          id: 'a',
+          project: ProjectCode.WATER,
+          status: ContentStatus.PUBLISHED,
+        },
+        {
+          ...baseSection,
+          id: 'b',
+          project: ProjectCode.WATER,
+          status: ContentStatus.PUBLISHED,
+        },
+      ];
+      sectionRepo.findBy.mockResolvedValue(sections);
+      mockLockedLookup(sections);
+      sectionRepo.find.mockResolvedValue([]);
+
+      await service.reorder(dto, 'user-1');
+
+      expect(emitCmsUpdated).toHaveBeenCalledTimes(1);
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: ProjectCode.WATER,
+        action: CmsUpdateAction.REORDERED,
+      });
+    });
+
+    it('does not emit when all reordered sections are draft/hidden/archived', async () => {
+      const sections = [
+        {
+          ...baseSection,
+          id: 'a',
+          project: ProjectCode.WATER,
+          status: ContentStatus.DRAFT,
+        },
+        {
+          ...baseSection,
+          id: 'b',
+          project: ProjectCode.WATER,
+          status: ContentStatus.HIDDEN,
+        },
+      ];
+      sectionRepo.findBy.mockResolvedValue(sections);
+      mockLockedLookup(sections);
+      sectionRepo.find.mockResolvedValue([]);
+
+      await service.reorder(dto, 'user-1');
+
+      expect(emitCmsUpdated).not.toHaveBeenCalled();
+    });
+
+    it('emits only once when the project has a mix of published and draft sections', async () => {
+      const sections = [
+        {
+          ...baseSection,
+          id: 'a',
+          project: ProjectCode.WATER,
+          status: ContentStatus.PUBLISHED,
+        },
+        {
+          ...baseSection,
+          id: 'b',
+          project: ProjectCode.WATER,
+          status: ContentStatus.DRAFT,
+        },
+      ];
+      sectionRepo.findBy.mockResolvedValue(sections);
+      mockLockedLookup(sections);
+      sectionRepo.find.mockResolvedValue([]);
+
+      await service.reorder(dto, 'user-1');
+
+      expect(emitCmsUpdated).toHaveBeenCalledTimes(1);
+    });
+
+    it('reflects a concurrent publish that commits before the reorder transaction locks the row', async () => {
+      // Pre-transaction snapshot sees both sections as drafts...
+      const preTransactionSnapshot = [
+        {
+          ...baseSection,
+          id: 'a',
+          project: ProjectCode.WATER,
+          status: ContentStatus.DRAFT,
+        },
+        {
+          ...baseSection,
+          id: 'b',
+          project: ProjectCode.WATER,
+          status: ContentStatus.DRAFT,
+        },
+      ];
+      sectionRepo.findBy.mockResolvedValue(preTransactionSnapshot);
+      // ...but by the time the transaction locks each row, section 'a' has
+      // since been published by a concurrent request. The locked read must
+      // observe this, not the stale pre-transaction snapshot.
+      mockLockedLookup([
+        { ...preTransactionSnapshot[0], status: ContentStatus.PUBLISHED },
+        preTransactionSnapshot[1],
+      ]);
+      sectionRepo.find.mockResolvedValue([]);
+
+      await service.reorder(dto, 'user-1');
+
+      expect(emitCmsUpdated).toHaveBeenCalledTimes(1);
+      expect(emitCmsUpdated).toHaveBeenCalledWith({
+        project: ProjectCode.WATER,
+        action: CmsUpdateAction.REORDERED,
+      });
+    });
+
+    it('does not emit when the reorder transaction fails', async () => {
+      const sections = [
+        {
+          ...baseSection,
+          id: 'a',
+          project: ProjectCode.WATER,
+          status: ContentStatus.PUBLISHED,
+        },
+        {
+          ...baseSection,
+          id: 'b',
+          project: ProjectCode.WATER,
+          status: ContentStatus.PUBLISHED,
+        },
+      ];
+      sectionRepo.findBy.mockResolvedValue(sections);
+      mockLockedLookup(sections);
+      manager.update.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(service.reorder(dto, 'user-1')).rejects.toThrow('db down');
+
+      expect(emitCmsUpdated).not.toHaveBeenCalled();
     });
   });
 });

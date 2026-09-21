@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -18,6 +19,8 @@ import { MediaType } from '../../common/enums/media-type.enum';
 import { ProjectCode } from '../../common/enums/project-code.enum';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { MediaAsset } from '../media/entities/media-asset.entity';
+import { CmsUpdateAction } from '../realtime/cms-update-action.enum';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CreateCmsSectionDto } from './dto/create-cms-section.dto';
 import { GetCmsSectionsQueryDto } from './dto/get-cms-sections-query.dto';
 import { ReorderCmsSectionsDto } from './dto/reorder-cms-section.dto';
@@ -31,12 +34,15 @@ type PostgresDriverError = {
 
 @Injectable()
 export class CmsService {
+  private readonly logger = new Logger(CmsService.name);
+
   constructor(
     @InjectRepository(CmsSection)
     private readonly cmsSectionRepository: Repository<CmsSection>,
     @InjectRepository(MediaAsset)
     private readonly mediaRepository: Repository<MediaAsset>,
     private readonly auditLogsService: AuditLogsService,
+    private readonly realtimeGateway: RealtimeGateway,
   ) {}
 
   async create(dto: CreateCmsSectionDto, userId: string) {
@@ -157,6 +163,12 @@ export class CmsService {
   }
 
   async update(id: string, dto: UpdateCmsSectionDto, userId: string) {
+    const notifyState: {
+      originalProject?: ProjectCode;
+      savedProject?: ProjectCode;
+      isPublic?: boolean;
+    } = {};
+
     try {
       await this.cmsSectionRepository.manager.transaction(async (manager) => {
         const repository = manager.getRepository(CmsSection);
@@ -169,6 +181,8 @@ export class CmsService {
         if (!section) {
           throw new NotFoundException('CMS section not found');
         }
+
+        const originalProject = section.project;
 
         if (dto.primaryMediaId) {
           await this.validateImageMedia(
@@ -220,6 +234,12 @@ export class CmsService {
           },
           manager,
         );
+
+        if (savedSection.status === ContentStatus.PUBLISHED) {
+          notifyState.originalProject = originalProject;
+          notifyState.savedProject = savedSection.project;
+          notifyState.isPublic = true;
+        }
       });
     } catch (error: unknown) {
       if (this.isUniqueConstraintError(error)) {
@@ -231,6 +251,26 @@ export class CmsService {
       throw error;
     }
 
+    if (
+      notifyState.isPublic &&
+      notifyState.originalProject &&
+      notifyState.savedProject
+    ) {
+      if (notifyState.originalProject !== notifyState.savedProject) {
+        this.safeEmitCmsUpdated({
+          project: notifyState.originalProject,
+          sectionId: id,
+          action: CmsUpdateAction.UPDATED,
+        });
+      }
+
+      this.safeEmitCmsUpdated({
+        project: notifyState.savedProject,
+        sectionId: id,
+        action: CmsUpdateAction.UPDATED,
+      });
+    }
+
     return this.findSectionOrThrow(id);
   }
 
@@ -239,42 +279,99 @@ export class CmsService {
     dto: UpdateCmsSectionStatusDto,
     userId: string,
   ) {
-    return this.cmsSectionRepository.manager.transaction(async (manager) => {
-      const repository = manager.getRepository(CmsSection);
+    const notifyState: { project?: ProjectCode; action?: CmsUpdateAction } = {};
 
-      const section = await repository.findOne({
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
+    const savedSection = await this.cmsSectionRepository.manager.transaction(
+      async (manager) => {
+        const repository = manager.getRepository(CmsSection);
 
-      if (!section) {
-        throw new NotFoundException('CMS section not found');
-      }
+        const section = await repository.findOne({
+          where: { id },
+          lock: { mode: 'pessimistic_write' },
+        });
 
-      section.status = dto.status;
-      section.updatedBy = userId;
-      section.archivedAt =
-        dto.status === ContentStatus.ARCHIVED ? new Date() : null;
+        if (!section) {
+          throw new NotFoundException('CMS section not found');
+        }
 
-      const savedSection = await repository.save(section);
+        const previousStatus = section.status;
 
-      await this.auditLogsService.record(
-        {
-          actorUserId: userId,
-          project: savedSection.project,
-          action: this.getStatusAuditAction(dto.status),
-          entityType: 'CMS_SECTION',
-          entityId: savedSection.id,
-          description: `CMS section ${savedSection.sectionKey} status changed to ${dto.status}`,
-          metadata: {
-            status: dto.status,
+        section.status = dto.status;
+        section.updatedBy = userId;
+        section.archivedAt =
+          dto.status === ContentStatus.ARCHIVED ? new Date() : null;
+
+        const saved = await repository.save(section);
+
+        await this.auditLogsService.record(
+          {
+            actorUserId: userId,
+            project: saved.project,
+            action: this.getStatusAuditAction(dto.status),
+            entityType: 'CMS_SECTION',
+            entityId: saved.id,
+            description: `CMS section ${saved.sectionKey} status changed to ${dto.status}`,
+            metadata: {
+              status: dto.status,
+            },
           },
-        },
-        manager,
-      );
+          manager,
+        );
 
-      return savedSection;
-    });
+        const action = this.getVisibilityChangeAction(
+          previousStatus,
+          saved.status,
+        );
+
+        if (action) {
+          notifyState.project = saved.project;
+          notifyState.action = action;
+        }
+
+        return saved;
+      },
+    );
+
+    if (notifyState.project && notifyState.action) {
+      this.safeEmitCmsUpdated({
+        project: notifyState.project,
+        sectionId: savedSection.id,
+        action: notifyState.action,
+      });
+    }
+
+    return savedSection;
+  }
+
+  private safeEmitCmsUpdated(
+    payload: Parameters<RealtimeGateway['emitCmsUpdated']>[0],
+  ): void {
+    try {
+      this.realtimeGateway.emitCmsUpdated(payload);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`cms:updated notification failed: ${message}`);
+    }
+  }
+
+  private getVisibilityChangeAction(
+    previousStatus: ContentStatus,
+    nextStatus: ContentStatus,
+  ): CmsUpdateAction | null {
+    const wasPublic = previousStatus === ContentStatus.PUBLISHED;
+    const isPublic = nextStatus === ContentStatus.PUBLISHED;
+
+    if (wasPublic === isPublic) {
+      return null;
+    }
+
+    if (isPublic) {
+      return CmsUpdateAction.PUBLISHED;
+    }
+
+    return nextStatus === ContentStatus.ARCHIVED
+      ? CmsUpdateAction.ARCHIVED
+      : CmsUpdateAction.HIDDEN;
   }
 
   async reorder(dto: ReorderCmsSectionsDto, userId: string) {
@@ -305,8 +402,25 @@ export class CmsService {
       );
     }
 
+    let isPubliclyRelevant = false;
+
     await this.cmsSectionRepository.manager.transaction(async (manager) => {
+      const repository = manager.getRepository(CmsSection);
+
       for (const item of dto.items) {
+        const current = await repository.findOne({
+          where: { id: item.id },
+          lock: { mode: 'pessimistic_write' },
+        });
+
+        if (!current) {
+          throw new NotFoundException('CMS section not found');
+        }
+
+        if (current.status === ContentStatus.PUBLISHED) {
+          isPubliclyRelevant = true;
+        }
+
         await manager.update(
           CmsSection,
           { id: item.id },
@@ -333,6 +447,13 @@ export class CmsService {
         manager,
       );
     });
+
+    if (isPubliclyRelevant) {
+      this.safeEmitCmsUpdated({
+        project: dto.project,
+        action: CmsUpdateAction.REORDERED,
+      });
+    }
 
     return this.cmsSectionRepository.find({
       where: {

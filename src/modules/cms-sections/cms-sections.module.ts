@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { MediaAsset } from '../media/entities/media-asset.entity';
+import { RealtimeModule } from '../realtime/realtime.module';
 import { CmsSectionsController } from './cms-sections.controller';
 import { CmsTranslationsController } from './cms-translations.controller';
 import { CmsService } from './cms-sections.service';
@@ -19,6 +20,7 @@ import { CmsSectionVersion } from './entities/cms-section-version.entity';
       MediaAsset,
     ]),
     AuditLogsModule,
+    RealtimeModule,
   ],
   controllers: [CmsSectionsController, CmsTranslationsController],
   providers: [CmsService, CmsTranslationsService],

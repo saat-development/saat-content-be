@@ -1,12 +1,17 @@
 import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
+import { ContentStatus } from '../../common/enums/content-status.enum';
 import { LanguageCode } from '../../common/enums/language-code.enum';
+import { ProjectCode } from '../../common/enums/project-code.enum';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { CmsUpdateAction } from '../realtime/cms-update-action.enum';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { UpsertCmsTranslationDto } from './dto/upsert-cms-translation.dto';
 import { CmsSectionTranslation } from './entities/cms-section-translation.entity';
 import { CmsSection } from './entities/cms-section.entity';
@@ -17,6 +22,8 @@ type PostgresDriverError = {
 
 @Injectable()
 export class CmsTranslationsService {
+  private readonly logger = new Logger(CmsTranslationsService.name);
+
   constructor(
     @InjectRepository(CmsSectionTranslation)
     private readonly translationRepository: Repository<CmsSectionTranslation>,
@@ -25,6 +32,7 @@ export class CmsTranslationsService {
     private readonly sectionRepository: Repository<CmsSection>,
 
     private readonly auditLogsService: AuditLogsService,
+    private readonly realtimeGateway: RealtimeGateway,
   ) {}
 
   async findAll(sectionId: string) {
@@ -65,8 +73,10 @@ export class CmsTranslationsService {
     dto: UpsertCmsTranslationDto,
     userId: string,
   ) {
+    const notifyState: { project?: ProjectCode } = {};
+
     try {
-      return await this.translationRepository.manager.transaction(
+      const result = await this.translationRepository.manager.transaction(
         async (manager) => {
           const sectionRepository = manager.getRepository(CmsSection);
           const translationRepository = manager.getRepository(
@@ -158,9 +168,23 @@ export class CmsTranslationsService {
             manager,
           );
 
+          if (section.status === ContentStatus.PUBLISHED) {
+            notifyState.project = section.project;
+          }
+
           return savedTranslation;
         },
       );
+
+      if (notifyState.project) {
+        this.safeEmitCmsUpdated({
+          project: notifyState.project,
+          sectionId,
+          action: CmsUpdateAction.TRANSLATION_UPDATED,
+        });
+      }
+
+      return result;
     } catch (error: unknown) {
       if (this.isUniqueConstraintError(error)) {
         throw new ConflictException(
@@ -172,11 +196,24 @@ export class CmsTranslationsService {
     }
   }
 
+  private safeEmitCmsUpdated(
+    payload: Parameters<RealtimeGateway['emitCmsUpdated']>[0],
+  ): void {
+    try {
+      this.realtimeGateway.emitCmsUpdated(payload);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`cms:updated notification failed: ${message}`);
+    }
+  }
+
   async remove(
     sectionId: string,
     language: LanguageCode,
     userId: string,
   ): Promise<void> {
+    const notifyState: { project?: ProjectCode } = {};
+
     await this.translationRepository.manager.transaction(async (manager) => {
       const sectionRepository = manager.getRepository(CmsSection);
       const translationRepository = manager.getRepository(
@@ -227,7 +264,19 @@ export class CmsTranslationsService {
         },
         manager,
       );
+
+      if (section.status === ContentStatus.PUBLISHED) {
+        notifyState.project = section.project;
+      }
     });
+
+    if (notifyState.project) {
+      this.safeEmitCmsUpdated({
+        project: notifyState.project,
+        sectionId,
+        action: CmsUpdateAction.TRANSLATION_DELETED,
+      });
+    }
   }
 
   private async ensureSectionExists(sectionId: string): Promise<void> {
