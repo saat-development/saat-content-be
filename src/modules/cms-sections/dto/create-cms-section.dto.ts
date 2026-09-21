@@ -11,15 +11,16 @@ import {
   Min,
 } from 'class-validator';
 import { ProjectCode } from '../../../common/enums/project-code.enum';
+import { normalizePageKey } from '../config/cms-section-registry';
 
 export class CreateCmsSectionDto {
   @ApiProperty({ enum: ProjectCode })
   @IsEnum(ProjectCode)
   project: ProjectCode;
 
-  @ApiProperty({ maxLength: 100, example: 'home' })
+  @ApiProperty({ maxLength: 100, example: 'Home' })
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' ? normalizePageKey(value) : value,
   )
   @IsString()
   @IsNotEmpty()

@@ -54,10 +54,18 @@ describe('CmsService', () => {
   let emitCmsUpdated: jest.Mock;
   let lastSaved: Partial<CmsSection> | undefined;
 
+  // Deliberately an uncurated page ("Products" has no registry entry for
+  // either project) with a generic sectionType ("Hero" is in
+  // GENERIC_SECTION_TYPES). Most tests below only care about create/update
+  // mechanics (audit logs, emits, conflict handling) — not section-registry
+  // rules — and the generic fallback accepts any sectionKey/project/
+  // sectionType combination those tests exercise, so it stays valid across
+  // all of them. Registry-specific behavior has its own dedicated describe
+  // blocks below with real curated pageKey/sectionKey/sectionType values.
   const baseSection: Partial<CmsSection> = {
     id: 'section-1',
     project: ProjectCode.WATER,
-    pageKey: 'home',
+    pageKey: 'Products',
     sectionKey: 'hero-main',
     sectionType: 'Hero',
     status: ContentStatus.DRAFT,
@@ -119,7 +127,7 @@ describe('CmsService', () => {
   describe('create', () => {
     const dto: CreateCmsSectionDto = {
       project: ProjectCode.WATER,
-      pageKey: 'home',
+      pageKey: 'Products',
       sectionKey: 'hero-main',
       sectionType: 'Hero',
       displayOrder: 2,
@@ -201,6 +209,205 @@ describe('CmsService', () => {
     });
   });
 
+  describe('create — project/sectionKey validation', () => {
+    it('accepts a valid project+pageKey+sectionKey+sectionType pairing (curated WATER Home section)', async () => {
+      const dto: CreateCmsSectionDto = {
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'HERO',
+        sectionType: 'HERO',
+        displayOrder: 0,
+      };
+
+      const result = await service.create(dto, 'user-1');
+
+      expect(result.sectionKey).toBe('HERO');
+    });
+
+    it('rejects a sectionKey that belongs to the other project (WASH-style key under WATER)', async () => {
+      const dto: CreateCmsSectionDto = {
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'home-hero',
+        sectionType: 'Hero',
+        displayOrder: 0,
+      };
+
+      await expect(service.create(dto, 'user-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects a sectionKey that does not exist at all for a curated page', async () => {
+      const dto: CreateCmsSectionDto = {
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'NOT_A_REAL_SECTION',
+        sectionType: 'HERO',
+        displayOrder: 0,
+      };
+
+      await expect(service.create(dto, 'user-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('still accepts a generic sectionType for an uncurated page (WATER Products — no guided editors yet)', async () => {
+      const dto: CreateCmsSectionDto = {
+        project: ProjectCode.WATER,
+        pageKey: 'Products',
+        sectionKey: 'water-products-intro',
+        sectionType: 'About',
+        displayOrder: 0,
+      };
+
+      const result = await service.create(dto, 'user-1');
+
+      expect(result.sectionKey).toBe('water-products-intro');
+    });
+
+    it('accepts a valid WATER About/Contact/Solutions section now that those pages are curated', async () => {
+      const aboutResult = await service.create(
+        {
+          project: ProjectCode.WATER,
+          pageKey: 'About',
+          sectionKey: 'ABOUT_WHO_WE_ARE',
+          sectionType: 'ABOUT',
+          displayOrder: 0,
+        },
+        'user-1',
+      );
+      expect(aboutResult.sectionKey).toBe('ABOUT_WHO_WE_ARE');
+
+      const contactResult = await service.create(
+        {
+          project: ProjectCode.WATER,
+          pageKey: 'Contact',
+          sectionKey: 'CONTACT_INFO',
+          sectionType: 'CONTACT',
+          displayOrder: 0,
+        },
+        'user-1',
+      );
+      expect(contactResult.sectionKey).toBe('CONTACT_INFO');
+
+      const solutionsResult = await service.create(
+        {
+          project: ProjectCode.WATER,
+          pageKey: 'Solutions',
+          sectionKey: 'SOLUTIONS_VENDING',
+          sectionType: 'CARDS',
+          displayOrder: 0,
+        },
+        'user-1',
+      );
+      expect(solutionsResult.sectionKey).toBe('SOLUTIONS_VENDING');
+    });
+
+    it('accepts every new WATER About/Contact sectionKey from the restructure', async () => {
+      const newSections: {
+        pageKey: string;
+        sectionKey: string;
+        sectionType: string;
+      }[] = [
+        {
+          pageKey: 'About',
+          sectionKey: 'ABOUT_PURPOSE',
+          sectionType: 'CUSTOM',
+        },
+        {
+          pageKey: 'About',
+          sectionKey: 'ABOUT_MISSION_VISION',
+          sectionType: 'CUSTOM',
+        },
+        {
+          pageKey: 'About',
+          sectionKey: 'ABOUT_CORE_VALUE',
+          sectionType: 'CARDS',
+        },
+        {
+          pageKey: 'About',
+          sectionKey: 'ABOUT_SOLUTION',
+          sectionType: 'CARDS',
+        },
+        {
+          pageKey: 'About',
+          sectionKey: 'ABOUT_GALLERY',
+          sectionType: 'CUSTOM',
+        },
+        {
+          pageKey: 'About',
+          sectionKey: 'ABOUT_PARTNER',
+          sectionType: 'CUSTOM',
+        },
+        { pageKey: 'About', sectionKey: 'ABOUT_CTA', sectionType: 'CTA' },
+        {
+          pageKey: 'Contact',
+          sectionKey: 'CONTACT_LOCATION',
+          sectionType: 'CONTACT',
+        },
+        { pageKey: 'Contact', sectionKey: 'CONTACT_CTA', sectionType: 'CTA' },
+      ];
+
+      for (const section of newSections) {
+        const result = await service.create(
+          {
+            project: ProjectCode.WATER,
+            pageKey: section.pageKey,
+            sectionKey: section.sectionKey,
+            sectionType: section.sectionType,
+            displayOrder: 0,
+          },
+          'user-1',
+        );
+        expect(result.sectionKey).toBe(section.sectionKey);
+      }
+    });
+
+    it('rejects the old pre-restructure WATER About/Contact sectionKeys', async () => {
+      const oldSections: {
+        pageKey: string;
+        sectionKey: string;
+        sectionType: string;
+      }[] = [
+        { pageKey: 'About', sectionKey: 'ABOUT_MISSION', sectionType: 'ABOUT' },
+        { pageKey: 'About', sectionKey: 'ABOUT_VISION', sectionType: 'ABOUT' },
+        {
+          pageKey: 'About',
+          sectionKey: 'ABOUT_WHY_CHOOSE',
+          sectionType: 'CARDS',
+        },
+        {
+          pageKey: 'Contact',
+          sectionKey: 'CONTACT_OFFICE',
+          sectionType: 'CONTACT',
+        },
+        {
+          pageKey: 'Contact',
+          sectionKey: 'CONTACT_HELP',
+          sectionType: 'CONTACT',
+        },
+      ];
+
+      for (const section of oldSections) {
+        await expect(
+          service.create(
+            {
+              project: ProjectCode.WATER,
+              pageKey: section.pageKey,
+              sectionKey: section.sectionKey,
+              sectionType: section.sectionType,
+              displayOrder: 0,
+            },
+            'user-1',
+          ),
+        ).rejects.toThrow(BadRequestException);
+      }
+    });
+  });
+
   describe('findAll', () => {
     function setupQueryBuilder(result: [CmsSection[], number]) {
       const queryBuilder = {
@@ -249,11 +456,32 @@ describe('CmsService', () => {
         },
       );
       expect(queryBuilder.andWhere).toHaveBeenCalledWith(
-        'section.pageKey = :pageKey',
+        'LOWER(section.pageKey) = LOWER(:pageKey)',
         {
           pageKey: 'home',
         },
       );
+    });
+
+    it('matches a stored pageKey regardless of casing (case-insensitive DB comparison, not an exact-match filter)', async () => {
+      // The query builder is mocked here, so this can't exercise Postgres's
+      // actual LOWER() comparison — that's covered by the SQL-predicate
+      // assertion above. What this proves is that the service itself does
+      // no additional exact-match filtering in JS on top of the DB query:
+      // a row the (case-insensitive) DB match returned — even one whose
+      // stored pageKey casing differs from the request's — passes straight
+      // through untouched.
+      const legacyCasedRow = {
+        ...baseSection,
+        pageKey: 'home',
+      } as CmsSection;
+      setupQueryBuilder([[legacyCasedRow], 1]);
+
+      const result = await service.findAll({
+        pageKey: 'Home',
+      } as GetCmsSectionsQueryDto);
+
+      expect(result.data).toEqual([legacyCasedRow]);
     });
 
     it('defaults to page 1 and limit 20', async () => {
@@ -504,6 +732,179 @@ describe('CmsService', () => {
     });
   });
 
+  describe('update — project/sectionKey validation', () => {
+    it('accepts a valid resulting pairing after merging the PATCH onto the existing row', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'HERO',
+        sectionType: 'HERO',
+      });
+
+      const result = await service.update(
+        'section-1',
+        { displayOrder: 5 },
+        'user-1',
+      );
+
+      expect(result.sectionKey).toBe('HERO');
+    });
+
+    it('rejects when an update produces a mismatched project+sectionKey pairing', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'HERO',
+        sectionType: 'HERO',
+      });
+
+      await expect(
+        service.update('section-1', { sectionKey: 'home-hero' }, 'user-1'),
+      ).rejects.toThrow(BadRequestException);
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects moving a curated section to a project where its sectionKey does not exist', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'HERO',
+        sectionType: 'HERO',
+      });
+
+      await expect(
+        service.update('section-1', { project: ProjectCode.WASH }, 'user-1'),
+      ).rejects.toThrow(BadRequestException);
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects an invalid/non-existent sectionKey on a curated page', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'HERO',
+        sectionType: 'HERO',
+      });
+
+      await expect(
+        service.update(
+          'section-1',
+          { sectionKey: 'NOT_A_REAL_SECTION' },
+          'user-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('create/update — pageKey casing is normalized, not bypassed', () => {
+    // Regression coverage for the bug the registry validation was added to
+    // catch in the first place: a lowercase (or otherwise differently-cased)
+    // pageKey must resolve to the same curated entries as "Home", not miss
+    // the lookup and fall through to the always-accepting generic fallback.
+    it('create: rejects a WASH-style sectionKey/sectionType under WATER even with a lowercase pageKey', async () => {
+      const dto: CreateCmsSectionDto = {
+        project: ProjectCode.WATER,
+        pageKey: 'home',
+        sectionKey: 'home-hero',
+        sectionType: 'Hero',
+        displayOrder: 0,
+      };
+
+      await expect(service.create(dto, 'user-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('create: accepts a real curated WATER Home section with a lowercase pageKey', async () => {
+      const dto: CreateCmsSectionDto = {
+        project: ProjectCode.WATER,
+        pageKey: 'home',
+        sectionKey: 'HERO',
+        sectionType: 'HERO',
+        displayOrder: 0,
+      };
+
+      const result = await service.create(dto, 'user-1');
+
+      expect(result.sectionKey).toBe('HERO');
+    });
+
+    it('update: rejects an update that produces a mismatched pairing even with a lowercase pageKey', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        project: ProjectCode.WATER,
+        pageKey: 'home',
+        sectionKey: 'HERO',
+        sectionType: 'HERO',
+      });
+
+      await expect(
+        service.update('section-1', { sectionKey: 'home-hero' }, 'user-1'),
+      ).rejects.toThrow(BadRequestException);
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('update — legacy rows predating the registry (or a later registry restructure)', () => {
+    // A row whose stored sectionType/sectionKey doesn't match any current
+    // registry entry for its page (e.g. it was created before the registry
+    // existed, or before a later restructure renamed/merged its section).
+    // A dev-DB audit done alongside this change found no such rows today,
+    // but the service must not let a future case like this get permanently
+    // stuck on ordinary, non-identity edits.
+    const legacyRow = {
+      ...baseSection,
+      project: ProjectCode.WATER,
+      pageKey: 'Home',
+      sectionKey: 'hero-main',
+      sectionType: 'hero-legacy',
+    };
+
+    it('succeeds on a non-identity PATCH (displayOrder) despite the row not matching any current registry entry', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({ ...legacyRow });
+
+      const result = await service.update(
+        'section-1',
+        { displayOrder: 7 },
+        'user-1',
+      );
+
+      expect(result.displayOrder).toBe(7);
+      expect(result.sectionType).toBe('hero-legacy');
+    });
+
+    it('succeeds on a non-identity PATCH (primaryMediaId) despite the row not matching any current registry entry', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({ ...legacyRow });
+
+      const result = await service.update(
+        'section-1',
+        { primaryMediaId: 'media-1' },
+        'user-1',
+      );
+
+      expect(result.primaryMediaId).toBe('media-1');
+    });
+
+    it('still re-validates identity, and rejects, once the PATCH actually touches an identity field', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({ ...legacyRow });
+
+      await expect(
+        service.update(
+          'section-1',
+          { displayOrder: 7, sectionType: 'CUSTOM' },
+          'user-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
   describe('updateStatus', () => {
     it.each([
       [ContentStatus.PUBLISHED, 'SECTION_PUBLISHED', null],
@@ -681,7 +1082,7 @@ describe('CmsService', () => {
     ];
     const dto: ReorderCmsSectionsDto = {
       project: ProjectCode.WATER,
-      pageKey: 'home',
+      pageKey: 'Products',
       items,
     };
 
@@ -706,6 +1107,53 @@ describe('CmsService', () => {
       sectionRepo.findBy.mockResolvedValue([
         { id: 'a', project: ProjectCode.WASH, pageKey: 'home' },
         { id: 'b', project: ProjectCode.WATER, pageKey: 'home' },
+      ]);
+
+      await expect(service.reorder(dto, 'user-1')).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('accepts sections whose stored pageKey differs in casing from the request (e.g. a legacy-cased row)', async () => {
+      // dto.pageKey is 'Products' (see the shared `dto` above); these rows
+      // are stored with a lowercase 'products' — an exact-match ownership
+      // check would wrongly reject this as "belongs to another page".
+      const sections = [
+        {
+          ...baseSection,
+          id: 'a',
+          project: ProjectCode.WATER,
+          pageKey: 'products',
+        },
+        {
+          ...baseSection,
+          id: 'b',
+          project: ProjectCode.WATER,
+          pageKey: 'PRODUCTS',
+        },
+      ];
+      sectionRepo.findBy.mockResolvedValue(sections);
+      mockLockedLookup(sections);
+      sectionRepo.find.mockResolvedValue([]);
+
+      await expect(service.reorder(dto, 'user-1')).resolves.toBeDefined();
+      expect(manager.update).toHaveBeenCalledTimes(items.length);
+    });
+
+    it('still rejects a genuinely different page even when casing matches', async () => {
+      sectionRepo.findBy.mockResolvedValue([
+        {
+          ...baseSection,
+          id: 'a',
+          project: ProjectCode.WATER,
+          pageKey: 'Home',
+        },
+        {
+          ...baseSection,
+          id: 'b',
+          project: ProjectCode.WATER,
+          pageKey: 'Home',
+        },
       ]);
 
       await expect(service.reorder(dto, 'user-1')).rejects.toThrow(
@@ -752,7 +1200,7 @@ describe('CmsService', () => {
     it('emits cms:updated for WASH when a reordered WASH section is published', async () => {
       const washDto: ReorderCmsSectionsDto = {
         project: ProjectCode.WASH,
-        pageKey: 'home',
+        pageKey: 'Products',
         items,
       };
       const sections = [

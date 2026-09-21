@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
@@ -12,6 +12,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { ProjectCode } from '../../../common/enums/project-code.enum';
+import { normalizePageKey } from '../config/cms-section-registry';
 
 export class ReorderCmsSectionItemDto {
   @ApiProperty({ format: 'uuid' })
@@ -30,6 +31,9 @@ export class ReorderCmsSectionsDto {
   project: ProjectCode;
 
   @ApiProperty({ maxLength: 100 })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? normalizePageKey(value) : value,
+  )
   @IsString()
   @MaxLength(100)
   pageKey: string;

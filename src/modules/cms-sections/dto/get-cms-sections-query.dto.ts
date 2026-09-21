@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsEnum,
   IsInt,
@@ -11,6 +11,7 @@ import {
 } from 'class-validator';
 import { ContentStatus } from '../../../common/enums/content-status.enum';
 import { ProjectCode } from '../../../common/enums/project-code.enum';
+import { normalizePageKey } from '../config/cms-section-registry';
 
 export class GetCmsSectionsQueryDto {
   @ApiPropertyOptional({ enum: ProjectCode })
@@ -25,6 +26,9 @@ export class GetCmsSectionsQueryDto {
 
   @ApiPropertyOptional({ maxLength: 100 })
   @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? normalizePageKey(value) : value,
+  )
   @IsString()
   @MaxLength(100)
   pageKey?: string;

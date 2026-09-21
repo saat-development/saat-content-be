@@ -12,6 +12,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { ProjectCode } from '../../../common/enums/project-code.enum';
+import { normalizePageKey } from '../config/cms-section-registry';
 
 export class UpdateCmsSectionDto {
   @ApiPropertyOptional({ enum: ProjectCode })
@@ -22,7 +23,7 @@ export class UpdateCmsSectionDto {
   @ApiPropertyOptional({ maxLength: 100 })
   @ValidateIf((_, value) => value !== undefined)
   @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.trim() : value,
+    typeof value === 'string' ? normalizePageKey(value) : value,
   )
   @IsString()
   @IsNotEmpty()

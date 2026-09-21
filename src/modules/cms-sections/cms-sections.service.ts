@@ -21,6 +21,10 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { MediaAsset } from '../media/entities/media-asset.entity';
 import { CmsUpdateAction } from '../realtime/cms-update-action.enum';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import {
+  isValidSectionForProject,
+  pageKeysEqual,
+} from './config/cms-section-registry';
 import { CreateCmsSectionDto } from './dto/create-cms-section.dto';
 import { GetCmsSectionsQueryDto } from './dto/get-cms-sections-query.dto';
 import { ReorderCmsSectionsDto } from './dto/reorder-cms-section.dto';
@@ -46,6 +50,13 @@ export class CmsService {
   ) {}
 
   async create(dto: CreateCmsSectionDto, userId: string) {
+    this.assertValidSectionForProject(
+      dto.project,
+      dto.pageKey,
+      dto.sectionKey,
+      dto.sectionType,
+    );
+
     let sectionId: string;
 
     try {
@@ -132,7 +143,12 @@ export class CmsService {
     }
 
     if (query.pageKey) {
-      queryBuilder.andWhere('section.pageKey = :pageKey', {
+      // Compare case-insensitively at the DB level, not just an exact match
+      // against the (now request-side-normalized) query param. The incoming
+      // value normalizes to canonical casing before it gets here, but that
+      // doesn't help if a *stored* row's page_key is a different casing —
+      // an exact-match filter would silently exclude it either way.
+      queryBuilder.andWhere('LOWER(section.pageKey) = LOWER(:pageKey)', {
         pageKey: query.pageKey,
       });
     }
@@ -206,6 +222,21 @@ export class CmsService {
 
         if (dto.sectionType !== undefined) {
           section.sectionType = dto.sectionType;
+        }
+
+        const identityFieldChanged =
+          dto.project !== undefined ||
+          dto.pageKey !== undefined ||
+          dto.sectionKey !== undefined ||
+          dto.sectionType !== undefined;
+
+        if (identityFieldChanged) {
+          this.assertValidSectionForProject(
+            section.project,
+            section.pageKey,
+            section.sectionKey,
+            section.sectionType,
+          );
         }
 
         if (dto.displayOrder !== undefined) {
@@ -391,9 +422,13 @@ export class CmsService {
       throw new NotFoundException('One or more CMS sections were not found');
     }
 
+    // Compare pageKey case-insensitively: a stored row's page_key may not be
+    // in the request's (normalized) casing, and an exact-match check would
+    // wrongly treat it as belonging to a different page.
     const hasWrongSection = sections.some(
       (section) =>
-        section.project !== dto.project || section.pageKey !== dto.pageKey,
+        section.project !== dto.project ||
+        !pageKeysEqual(section.pageKey, dto.pageKey),
     );
 
     if (hasWrongSection) {
@@ -500,6 +535,19 @@ export class CmsService {
     return Object.entries(dto)
       .filter(([, value]) => value !== undefined)
       .map(([field]) => field);
+  }
+
+  private assertValidSectionForProject(
+    project: ProjectCode,
+    pageKey: string,
+    sectionKey: string,
+    sectionType: string,
+  ): void {
+    if (!isValidSectionForProject(project, pageKey, sectionKey, sectionType)) {
+      throw new BadRequestException(
+        `sectionKey "${sectionKey}" with sectionType "${sectionType}" is not valid for project ${project}, page "${pageKey}"`,
+      );
+    }
   }
 
   private isUniqueConstraintError(error: unknown): boolean {
