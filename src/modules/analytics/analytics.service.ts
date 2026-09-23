@@ -25,6 +25,7 @@ import {
   AnalyticsHealthDto,
 } from './dto/analytics-dashboard-response.dto';
 import { IngestAnalyticsEventResponseDto } from './dto/ingest-analytics-event-response.dto';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 function startOfDay(date: Date): Date {
   const d = new Date(date);
@@ -135,6 +136,7 @@ export class AnalyticsService {
   constructor(
     @InjectRepository(AnalyticsEvent)
     private readonly analyticsEventRepository: Repository<AnalyticsEvent>,
+    private readonly realtimeGateway: RealtimeGateway,
   ) {}
 
   async ingestEvent(
@@ -150,6 +152,13 @@ export class AnalyticsService {
     });
 
     await this.analyticsEventRepository.save(event);
+
+    this.realtimeGateway.emitAnalyticsUpdated({
+      project: event.project,
+      eventType: event.eventType,
+      pagePath: event.pagePath,
+      createdAt: (event.createdAt ?? new Date()).toISOString(),
+    });
 
     return {
       success: true,

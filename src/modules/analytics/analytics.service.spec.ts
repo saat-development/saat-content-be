@@ -5,12 +5,14 @@ import { ProjectCode } from '../../common/enums/project-code.enum';
 import { AnalyticsDateRange } from './dto/get-analytics-dashboard-query.dto';
 import { AnalyticsEvent } from './entities/analytics-event.entity';
 import { AnalyticsService } from './analytics.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 describe('AnalyticsService', () => {
   let service: AnalyticsService;
   let create: jest.Mock;
   let save: jest.Mock;
   let query: jest.Mock;
+  let emitAnalyticsUpdated: jest.Mock;
 
   beforeEach(() => {
     create = jest.fn((event) => event);
@@ -49,11 +51,16 @@ describe('AnalyticsService', () => {
       return Promise.resolve([{ count: 10 }]);
     });
 
-    service = new AnalyticsService({
-      create,
-      save,
-      manager: { query },
-    } as unknown as Repository<AnalyticsEvent>);
+    emitAnalyticsUpdated = jest.fn();
+
+    service = new AnalyticsService(
+      {
+        create,
+        save,
+        manager: { query },
+      } as unknown as Repository<AnalyticsEvent>,
+      { emitAnalyticsUpdated } as unknown as RealtimeGateway,
+    );
   });
 
   it('ingests an event with optional values and returns success', async () => {

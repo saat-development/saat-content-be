@@ -12,4 +12,4 @@ uploads/
 
 test-seed.js
 coverage/
-     
+.data/ 
