@@ -214,14 +214,14 @@ describe('CmsService', () => {
       const dto: CreateCmsSectionDto = {
         project: ProjectCode.WATER,
         pageKey: 'Home',
-        sectionKey: 'HERO',
+        sectionKey: 'home-hero',
         sectionType: 'HERO',
         displayOrder: 0,
       };
 
       const result = await service.create(dto, 'user-1');
 
-      expect(result.sectionKey).toBe('HERO');
+      expect(result.sectionKey).toBe('home-hero');
     });
 
     it('rejects a sectionKey that belongs to the other project (WASH-style key under WATER)', async () => {
@@ -237,6 +237,89 @@ describe('CmsService', () => {
         BadRequestException,
       );
       expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects a WASH create attempt using a WATER-legacy alias key (e.g. "HERO") — WASH has never used these keys and must never accept them (regression: Codex finding — alias leaking into WASH namespace)', async () => {
+      const dto: CreateCmsSectionDto = {
+        project: ProjectCode.WASH,
+        pageKey: 'Home',
+        sectionKey: 'HERO',
+        sectionType: 'Hero',
+        displayOrder: 0,
+      };
+
+      await expect(service.create(dto, 'user-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects a WATER create attempt using its own pre-rename legacy alias key (e.g. "HERO") — new content must always use the canonical key, never the alias (regression: Codex finding — aliases must not be silently canonicalized and accepted on writes)', async () => {
+      const dto: CreateCmsSectionDto = {
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'HERO',
+        sectionType: 'HERO',
+        displayOrder: 0,
+      };
+
+      await expect(service.create(dto, 'user-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('never persists a raw alias sectionKey under any circumstance — a rejected alias create never reaches the database', async () => {
+      for (const project of [ProjectCode.WASH, ProjectCode.WATER]) {
+        managerSectionRepo.save.mockClear();
+
+        const dto: CreateCmsSectionDto = {
+          project,
+          pageKey: 'Home',
+          sectionKey: 'BENEFITS',
+          sectionType: project === ProjectCode.WASH ? 'Cards' : 'FEATURES',
+          displayOrder: 0,
+        };
+
+        await expect(service.create(dto, 'user-1')).rejects.toThrow(
+          BadRequestException,
+        );
+        expect(managerSectionRepo.save).not.toHaveBeenCalled();
+      }
+    });
+
+    it('cannot produce two rows that resolve to the same canonical sectionKey in the public API — the alias is rejected pre-save, and a duplicate canonical key hits the unique constraint (regression: Codex finding — confirm no write-path scenario can create this)', async () => {
+      // Path 1: attempting to create under the raw alias never reaches the
+      // database at all (asserted above/below in this describe block).
+      const aliasDto: CreateCmsSectionDto = {
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'HOME_CTA',
+        sectionType: 'CTA',
+        displayOrder: 0,
+      };
+      await expect(service.create(aliasDto, 'user-1')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+
+      // Path 2: creating a second row under the already-canonical key hits
+      // the DB's (project, sectionKey) unique constraint instead — so even
+      // if a legacy "HOME_CTA" row already exists from before this fix, a
+      // new "home-cta" create cannot silently succeed alongside it.
+      managerSectionRepo.save.mockRejectedValueOnce(
+        makeUniqueConstraintError(),
+      );
+      const canonicalDto: CreateCmsSectionDto = {
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'home-cta',
+        sectionType: 'CTA',
+        displayOrder: 0,
+      };
+      await expect(service.create(canonicalDto, 'user-1')).rejects.toThrow(
+        ConflictException,
+      );
     });
 
     it('rejects a sectionKey that does not exist at all for a curated page', async () => {
@@ -273,37 +356,37 @@ describe('CmsService', () => {
         {
           project: ProjectCode.WATER,
           pageKey: 'About',
-          sectionKey: 'ABOUT_WHO_WE_ARE',
+          sectionKey: 'about-who-we-are',
           sectionType: 'ABOUT',
           displayOrder: 0,
         },
         'user-1',
       );
-      expect(aboutResult.sectionKey).toBe('ABOUT_WHO_WE_ARE');
+      expect(aboutResult.sectionKey).toBe('about-who-we-are');
 
       const contactResult = await service.create(
         {
           project: ProjectCode.WATER,
           pageKey: 'Contact',
-          sectionKey: 'CONTACT_INFO',
+          sectionKey: 'contact-info',
           sectionType: 'CONTACT',
           displayOrder: 0,
         },
         'user-1',
       );
-      expect(contactResult.sectionKey).toBe('CONTACT_INFO');
+      expect(contactResult.sectionKey).toBe('contact-info');
 
       const solutionsResult = await service.create(
         {
           project: ProjectCode.WATER,
           pageKey: 'Solutions',
-          sectionKey: 'SOLUTIONS_VENDING',
+          sectionKey: 'solutions-vending',
           sectionType: 'CARDS',
           displayOrder: 0,
         },
         'user-1',
       );
-      expect(solutionsResult.sectionKey).toBe('SOLUTIONS_VENDING');
+      expect(solutionsResult.sectionKey).toBe('solutions-vending');
     });
 
     it('accepts every new WATER About/Contact sectionKey from the restructure', async () => {
@@ -314,41 +397,41 @@ describe('CmsService', () => {
       }[] = [
         {
           pageKey: 'About',
-          sectionKey: 'ABOUT_PURPOSE',
+          sectionKey: 'about-purpose',
           sectionType: 'CUSTOM',
         },
         {
           pageKey: 'About',
-          sectionKey: 'ABOUT_MISSION_VISION',
+          sectionKey: 'about-mission-vision',
           sectionType: 'CUSTOM',
         },
         {
           pageKey: 'About',
-          sectionKey: 'ABOUT_CORE_VALUE',
+          sectionKey: 'about-core-value',
           sectionType: 'CARDS',
         },
         {
           pageKey: 'About',
-          sectionKey: 'ABOUT_SOLUTION',
+          sectionKey: 'about-solution',
           sectionType: 'CARDS',
         },
         {
           pageKey: 'About',
-          sectionKey: 'ABOUT_GALLERY',
+          sectionKey: 'about-gallery',
           sectionType: 'CUSTOM',
         },
         {
           pageKey: 'About',
-          sectionKey: 'ABOUT_PARTNER',
+          sectionKey: 'about-partner',
           sectionType: 'CUSTOM',
         },
-        { pageKey: 'About', sectionKey: 'ABOUT_CTA', sectionType: 'CTA' },
+        { pageKey: 'About', sectionKey: 'about-cta', sectionType: 'CTA' },
         {
           pageKey: 'Contact',
-          sectionKey: 'CONTACT_LOCATION',
+          sectionKey: 'contact-location',
           sectionType: 'CONTACT',
         },
-        { pageKey: 'Contact', sectionKey: 'CONTACT_CTA', sectionType: 'CTA' },
+        { pageKey: 'Contact', sectionKey: 'contact-cta', sectionType: 'CTA' },
       ];
 
       for (const section of newSections) {
@@ -405,6 +488,119 @@ describe('CmsService', () => {
           ),
         ).rejects.toThrow(BadRequestException);
       }
+    });
+  });
+
+  describe('create/update — canonical write blocked while a legacy alias row still exists (Codex finding on PR #46: cms-section-registry.ts:36 accepted canonical keys without checking for a coexisting legacy row)', () => {
+    it('create: rejects a canonical WATER Home key when a legacy-key row for the same page already exists', async () => {
+      // "HERO" is the legacy alias of "home-hero" on "Home" — simulate it
+      // still being present (migration not yet run in this environment).
+      managerSectionRepo.findOne.mockResolvedValueOnce({
+        ...baseSection,
+        id: 'legacy-row',
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'HERO',
+        sectionType: 'HERO',
+      });
+
+      const dto: CreateCmsSectionDto = {
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'home-hero',
+        sectionType: 'HERO',
+        displayOrder: 0,
+      };
+
+      await expect(service.create(dto, 'user-1')).rejects.toThrow(
+        ConflictException,
+      );
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('create: does not conflict with an unrelated row on a different (uncurated) page that happens to share the legacy key string', async () => {
+      // A "Products" section keyed "HERO" is not the "Home" page's legacy
+      // alias row — the generic fallback permits arbitrary keys there, and
+      // this row must never block a "Home" canonical create.
+      managerSectionRepo.findOne.mockResolvedValueOnce({
+        ...baseSection,
+        id: 'unrelated-row',
+        project: ProjectCode.WATER,
+        pageKey: 'Products',
+        sectionKey: 'HERO',
+        sectionType: 'Hero',
+      });
+
+      const dto: CreateCmsSectionDto = {
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'home-hero',
+        sectionType: 'HERO',
+        displayOrder: 0,
+      };
+
+      const result = await service.create(dto, 'user-1');
+
+      expect(result.sectionKey).toBe('home-hero');
+    });
+
+    it('update: rejects moving a different row onto a canonical key while another row still holds its legacy alias on the same page', async () => {
+      // The row being updated is a distinct row (id "section-1") from the
+      // legacy alias holder (id "legacy-row") — renaming section-1 to
+      // "home-hero" must not create a second "home" hero alongside the
+      // still-unmigrated "HERO" row.
+      managerSectionRepo.findOne
+        .mockResolvedValueOnce({
+          ...baseSection,
+          id: 'section-1',
+          project: ProjectCode.WATER,
+          pageKey: 'Home',
+          sectionKey: 'home-benefits',
+          sectionType: 'FEATURES',
+        })
+        .mockResolvedValueOnce({
+          ...baseSection,
+          id: 'legacy-row',
+          project: ProjectCode.WATER,
+          pageKey: 'Home',
+          sectionKey: 'HERO',
+          sectionType: 'HERO',
+        });
+
+      await expect(
+        service.update(
+          'section-1',
+          { sectionKey: 'home-hero', sectionType: 'HERO' },
+          'user-1',
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('update: allows a row to rename itself from its own legacy key to the canonical key (excludes itself from the conflict check)', async () => {
+      // The only row holding "HERO" is the very row being updated — this is
+      // the legitimate self-migration path and must be allowed even before
+      // the data migration runs.
+      const selfRow = {
+        ...baseSection,
+        id: 'section-1',
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'HERO',
+        sectionType: 'HERO',
+      };
+      managerSectionRepo.findOne
+        .mockResolvedValueOnce(selfRow)
+        .mockResolvedValueOnce(selfRow);
+
+      const result = await service.update(
+        'section-1',
+        { sectionKey: 'home-hero' },
+        'user-1',
+      );
+
+      expect(result.sectionKey).toBe('home-hero');
+      expect(managerSectionRepo.save).toHaveBeenCalled();
     });
   });
 
@@ -738,7 +934,7 @@ describe('CmsService', () => {
         ...baseSection,
         project: ProjectCode.WATER,
         pageKey: 'Home',
-        sectionKey: 'HERO',
+        sectionKey: 'home-hero',
         sectionType: 'HERO',
       });
 
@@ -748,7 +944,7 @@ describe('CmsService', () => {
         'user-1',
       );
 
-      expect(result.sectionKey).toBe('HERO');
+      expect(result.sectionKey).toBe('home-hero');
     });
 
     it('rejects when an update produces a mismatched project+sectionKey pairing', async () => {
@@ -756,25 +952,50 @@ describe('CmsService', () => {
         ...baseSection,
         project: ProjectCode.WATER,
         pageKey: 'Home',
-        sectionKey: 'HERO',
+        sectionKey: 'home-hero',
         sectionType: 'HERO',
       });
 
+      // home-benefits is a real WATER Home key, but only with sectionType
+      // "FEATURES" — pairing it with the existing row's unchanged "HERO"
+      // sectionType is the mismatch.
       await expect(
-        service.update('section-1', { sectionKey: 'home-hero' }, 'user-1'),
+        service.update('section-1', { sectionKey: 'home-benefits' }, 'user-1'),
       ).rejects.toThrow(BadRequestException);
       expect(managerSectionRepo.save).not.toHaveBeenCalled();
     });
 
-    it('rejects moving a curated section to a project where its sectionKey does not exist', async () => {
+    it('rejects an identity-changing update that tries to move a row onto a WATER-legacy alias key (e.g. "HERO") — updates must always target the canonical key, never the alias (regression: Codex finding — aliases must be rejected on identity-changing updates too)', async () => {
       managerSectionRepo.findOne.mockResolvedValue({
         ...baseSection,
         project: ProjectCode.WATER,
         pageKey: 'Home',
-        sectionKey: 'HERO',
+        sectionKey: 'home-benefits',
+        sectionType: 'FEATURES',
+      });
+
+      await expect(
+        service.update(
+          'section-1',
+          { sectionKey: 'HERO', sectionType: 'HERO' },
+          'user-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(managerSectionRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects moving a curated section to a project where its sectionKey/sectionType pairing does not exist', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        project: ProjectCode.WATER,
+        pageKey: 'Home',
+        sectionKey: 'home-hero',
         sectionType: 'HERO',
       });
 
+      // WASH also has a "home-hero" key, but only with sectionType "Hero"
+      // (lowercase) — moving this WATER row's unchanged uppercase "HERO"
+      // sectionType to WASH is still a mismatch.
       await expect(
         service.update('section-1', { project: ProjectCode.WASH }, 'user-1'),
       ).rejects.toThrow(BadRequestException);
@@ -786,7 +1007,7 @@ describe('CmsService', () => {
         ...baseSection,
         project: ProjectCode.WATER,
         pageKey: 'Home',
-        sectionKey: 'HERO',
+        sectionKey: 'home-hero',
         sectionType: 'HERO',
       });
 
@@ -825,14 +1046,14 @@ describe('CmsService', () => {
       const dto: CreateCmsSectionDto = {
         project: ProjectCode.WATER,
         pageKey: 'home',
-        sectionKey: 'HERO',
+        sectionKey: 'home-hero',
         sectionType: 'HERO',
         displayOrder: 0,
       };
 
       const result = await service.create(dto, 'user-1');
 
-      expect(result.sectionKey).toBe('HERO');
+      expect(result.sectionKey).toBe('home-hero');
     });
 
     it('update: rejects an update that produces a mismatched pairing even with a lowercase pageKey', async () => {
@@ -840,12 +1061,15 @@ describe('CmsService', () => {
         ...baseSection,
         project: ProjectCode.WATER,
         pageKey: 'home',
-        sectionKey: 'HERO',
+        sectionKey: 'home-hero',
         sectionType: 'HERO',
       });
 
+      // home-benefits is a real WATER Home key, but only with sectionType
+      // "FEATURES" — pairing it with the existing row's unchanged "HERO"
+      // sectionType is the mismatch.
       await expect(
-        service.update('section-1', { sectionKey: 'home-hero' }, 'user-1'),
+        service.update('section-1', { sectionKey: 'home-benefits' }, 'user-1'),
       ).rejects.toThrow(BadRequestException);
       expect(managerSectionRepo.save).not.toHaveBeenCalled();
     });

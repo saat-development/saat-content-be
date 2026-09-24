@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { CmsSection } from '../cms-sections/entities/cms-section.entity';
+import { resolveCanonicalSectionKey } from '../cms-sections/config/cms-section-registry';
 import { ContentStatus } from '../../common/enums/content-status.enum';
 import { ProjectCode } from '../../common/enums/project-code.enum';
 import { PublicContentDto } from './dto/public-content.dto';
@@ -75,7 +76,22 @@ export class PublicContentService {
 
       pageKey: section.pageKey,
 
-      sectionKey: section.sectionKey,
+      // A WATER row saved under an old (pre-rename) sectionKey is a
+      // recognized alias of its new-key counterpart — resolve it here so
+      // saatwater-fe's key-based lookup (which only knows the new keys)
+      // still finds it, even before a given environment's data migration
+      // has run (RenameWaterHomeSectionKeys / RenameRemainingWaterSectionKeys).
+      // Scoped to WATER only, AND to the alias's own intended pageKey
+      // (resolveCanonicalSectionKey no-ops otherwise) — an uncurated-page
+      // section that happens to share the same raw key string (e.g. a
+      // "Products" section keyed "FAQ") must never be rewritten into the
+      // curated page's slot. This is a read-only compatibility shim and
+      // must never affect what gets persisted on writes.
+      sectionKey: resolveCanonicalSectionKey(
+        section.sectionKey,
+        project,
+        section.pageKey,
+      ),
 
       sectionType: section.sectionType,
 

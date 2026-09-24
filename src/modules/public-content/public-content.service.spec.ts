@@ -5,6 +5,7 @@ import { LanguageCode } from '../../common/enums/language-code.enum';
 import { ProjectCode } from '../../common/enums/project-code.enum';
 import { PublicContentService } from './public-content.service';
 import { CmsSection } from '../cms-sections/entities/cms-section.entity';
+import { WATER_SECTION_KEY_ALIASES } from '../cms-sections/config/cms-section-registry';
 
 type SectionRepoMock = {
   createQueryBuilder: jest.Mock;
@@ -139,6 +140,111 @@ describe('PublicContentService', () => {
         ],
       },
     ]);
+  });
+
+  describe('legacy WATER sectionKey resolution (regression: Codex finding — persisted rows must remain publicly resolvable after the key rename)', () => {
+    it('resolves every one of the 30 renamed WATER sectionKeys to its new canonical key in the public response, when the row is on its own intended page', async () => {
+      for (const [oldKey, { pageKey, newKey }] of Object.entries(
+        WATER_SECTION_KEY_ALIASES,
+      )) {
+        const legacySection = {
+          ...baseSection,
+          pageKey,
+          sectionKey: oldKey,
+        } as CmsSection;
+        sectionRepo.createQueryBuilder.mockReturnValue(
+          buildQueryBuilder([legacySection]),
+        );
+
+        const result = await service.getAllContent(ProjectCode.WATER);
+
+        expect(result[0].sectionKey).toBe(newKey);
+      }
+    });
+
+    it('resolves the exact keys Codex flagged (HERO, BENEFITS, PARTNERS_LOGOS) end to end, including translations and media', async () => {
+      const heroSection = {
+        ...baseSection,
+        pageKey: 'Home',
+        sectionKey: 'HERO',
+      } as CmsSection;
+      sectionRepo.createQueryBuilder.mockReturnValue(
+        buildQueryBuilder([heroSection]),
+      );
+
+      const heroResult = await service.getAllContent(ProjectCode.WATER);
+      expect(heroResult[0].sectionKey).toBe('home-hero');
+      expect(heroResult[0].translations[0].title).toBe('Hero title');
+      expect(heroResult[0].primaryMediaId).toBe('media-1');
+
+      const benefitsSection = {
+        ...baseSection,
+        pageKey: 'Home',
+        sectionKey: 'BENEFITS',
+      } as CmsSection;
+      sectionRepo.createQueryBuilder.mockReturnValue(
+        buildQueryBuilder([benefitsSection]),
+      );
+      const benefitsResult = await service.getAllContent(ProjectCode.WATER);
+      expect(benefitsResult[0].sectionKey).toBe('home-benefits');
+
+      const partnersSection = {
+        ...baseSection,
+        pageKey: 'Home',
+        sectionKey: 'PARTNERS_LOGOS',
+      } as CmsSection;
+      sectionRepo.createQueryBuilder.mockReturnValue(
+        buildQueryBuilder([partnersSection]),
+      );
+      const partnersResult = await service.getAllContent(ProjectCode.WATER);
+      expect(partnersResult[0].sectionKey).toBe('home-partners');
+    });
+
+    it('leaves an unrecognized sectionKey untouched (no alias exists for it)', async () => {
+      const section = {
+        ...baseSection,
+        sectionKey: 'SOME_UNRELATED_KEY',
+      } as CmsSection;
+      sectionRepo.createQueryBuilder.mockReturnValue(
+        buildQueryBuilder([section]),
+      );
+
+      const result = await service.getAllContent(ProjectCode.WATER);
+
+      expect(result[0].sectionKey).toBe('SOME_UNRELATED_KEY');
+    });
+
+    it('never resolves a WATER alias for a section on an uncurated page, even when its sectionKey happens to match an alias string (regression: Codex finding — a "Products" section keyed "FAQ" must not be rewritten into the Home FAQ slot)', async () => {
+      const productsFaqSection = {
+        ...baseSection,
+        pageKey: 'Products',
+        sectionKey: 'FAQ',
+        sectionType: 'FAQ',
+      } as CmsSection;
+      sectionRepo.createQueryBuilder.mockReturnValue(
+        buildQueryBuilder([productsFaqSection]),
+      );
+
+      const result = await service.getAllContent(ProjectCode.WATER);
+
+      expect(result[0].sectionKey).toBe('FAQ');
+      expect(result[0].pageKey).toBe('Products');
+    });
+
+    it('never resolves a WATER alias for a WASH row, even if one somehow had the exact same alias key string (regression: Codex finding — WASH must never accept/resolve WATER-legacy keys)', async () => {
+      const section = {
+        ...baseSection,
+        project: ProjectCode.WASH,
+        sectionKey: 'HERO',
+      } as CmsSection;
+      sectionRepo.createQueryBuilder.mockReturnValue(
+        buildQueryBuilder([section]),
+      );
+
+      const result = await service.getAllContent(ProjectCode.WASH);
+
+      expect(result[0].sectionKey).toBe('HERO');
+    });
   });
 
   it('returns translations as an empty array when a section has none', async () => {

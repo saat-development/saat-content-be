@@ -22,6 +22,7 @@ import { MediaAsset } from '../media/entities/media-asset.entity';
 import { CmsUpdateAction } from '../realtime/cms-update-action.enum';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import {
+  findLegacyAliasKey,
   isValidSectionForProject,
   pageKeysEqual,
 } from './config/cms-section-registry';
@@ -62,6 +63,13 @@ export class CmsService {
     try {
       sectionId = await this.cmsSectionRepository.manager.transaction(
         async (manager) => {
+          await this.assertNoLegacyAliasConflict(
+            dto.project,
+            dto.pageKey,
+            dto.sectionKey,
+            manager,
+          );
+
           if (dto.primaryMediaId) {
             await this.validateImageMedia(
               dto.primaryMediaId,
@@ -236,6 +244,14 @@ export class CmsService {
             section.pageKey,
             section.sectionKey,
             section.sectionType,
+          );
+
+          await this.assertNoLegacyAliasConflict(
+            section.project,
+            section.pageKey,
+            section.sectionKey,
+            manager,
+            id,
           );
         }
 
@@ -546,6 +562,54 @@ export class CmsService {
     if (!isValidSectionForProject(project, pageKey, sectionKey, sectionType)) {
       throw new BadRequestException(
         `sectionKey "${sectionKey}" with sectionType "${sectionType}" is not valid for project ${project}, page "${pageKey}"`,
+      );
+    }
+  }
+
+  /**
+   * Rejects creating/updating a WATER section under a canonical
+   * (post-rename) sectionKey while a row still exists on the same page
+   * under the legacy key it was renamed from. cms_sections' unique
+   * constraint on (project, section_key) does not catch this on its own,
+   * because the legacy key's raw string (e.g. "HERO") differs from the
+   * canonical one ("home-hero") — both rows would otherwise persist side
+   * by side, the public-read compatibility shim would resolve both to the
+   * same key and publish duplicates, and the data migration would abort
+   * when it later found its rename target already taken (see Codex
+   * finding on PR #46: cms-section-registry.ts's isValidSectionForProject
+   * accepts canonical keys without checking for a coexisting legacy row).
+   *
+   * `excludeId` lets an update rename a row FROM its own legacy key TO the
+   * canonical one in a single call without tripping over its own
+   * pre-save (still-legacy) database state.
+   */
+  private async assertNoLegacyAliasConflict(
+    project: ProjectCode,
+    pageKey: string,
+    sectionKey: string,
+    manager: EntityManager,
+    excludeId?: string,
+  ): Promise<void> {
+    const legacyKey = findLegacyAliasKey(project, pageKey, sectionKey);
+
+    if (!legacyKey) {
+      return;
+    }
+
+    const repository = manager.getRepository(CmsSection);
+
+    const legacyRow = await repository.findOne({
+      where: { project, sectionKey: legacyKey },
+      lock: { mode: 'pessimistic_write' },
+    });
+
+    if (
+      legacyRow &&
+      legacyRow.id !== excludeId &&
+      pageKeysEqual(legacyRow.pageKey, pageKey)
+    ) {
+      throw new ConflictException(
+        `Cannot save sectionKey "${sectionKey}" for project ${project}, page "${pageKey}": a row still exists under its legacy key "${legacyKey}" on this page. Run the data migration to rename it (or remove/rename it manually) before writing the canonical key.`,
       );
     }
   }
