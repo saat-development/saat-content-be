@@ -13,9 +13,9 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
-import { CurrentUser } from 'src/common/decorators/current-user.decorator';
-import { ProjectCode } from 'src/common/enums/project-code.enum';
-import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { ProjectCode } from '../../common/enums/project-code.enum';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { UpdateSiteSettingDto } from './dto/update-site-settings.dto';
 import { SiteSettingsService } from './site-settings.service';
 

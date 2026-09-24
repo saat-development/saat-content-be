@@ -4,6 +4,8 @@ import { AuditLogsModule } from '../audit-logs/audit-logs.module';
 import { MediaAsset } from '../media/entities/media-asset.entity';
 import { SeoSetting } from './entities/seo-setting.entity';
 import { SiteSetting } from './entities/site-setting.entity';
+import { SeoSettingsController } from './seo-settings.controller';
+import { SeoSettingsService } from './seo-settings.service';
 import { SiteSettingsController } from './site-settings.controller';
 import { SiteSettingsService } from './site-settings.service';
 
@@ -12,8 +14,8 @@ import { SiteSettingsService } from './site-settings.service';
     TypeOrmModule.forFeature([SiteSetting, SeoSetting, MediaAsset]),
     AuditLogsModule,
   ],
-  controllers: [SiteSettingsController],
-  providers: [SiteSettingsService],
-  exports: [SiteSettingsService],
+  controllers: [SiteSettingsController, SeoSettingsController],
+  providers: [SiteSettingsService, SeoSettingsService],
+  exports: [SiteSettingsService, SeoSettingsService],
 })
 export class SiteSettingsModule {}

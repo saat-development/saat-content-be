@@ -12,7 +12,7 @@ import {
   MaxLength,
   ValidateIf,
 } from 'class-validator';
-import { LanguageCode } from 'src/common/enums/language-code.enum';
+import { LanguageCode } from '../../../common/enums/language-code.enum';
 
 function trimText({ value }: { value: unknown }): unknown {
   return typeof value === 'string' ? value.trim() : value;
