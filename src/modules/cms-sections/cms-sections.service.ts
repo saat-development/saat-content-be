@@ -17,18 +17,23 @@ import { ContentStatus } from '../../common/enums/content-status.enum';
 import { MediaProject } from '../../common/enums/media-project.enum';
 import { MediaType } from '../../common/enums/media-type.enum';
 import { ProjectCode } from '../../common/enums/project-code.enum';
+import { LanguageCode } from '../../common/enums/language-code.enum';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { MediaAsset } from '../media/entities/media-asset.entity';
 import { CmsUpdateAction } from '../realtime/cms-update-action.enum';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { CmsTranslationsService } from './cms-translations.service';
+import { CmsVersionsService } from './cms-versions.service';
 import {
   findLegacyAliasKey,
   isValidSectionForProject,
   pageKeysEqual,
 } from './config/cms-section-registry';
+import { CreateCmsSectionWithTranslationsDto } from './dto/create-cms-section-with-translations.dto';
 import { CreateCmsSectionDto } from './dto/create-cms-section.dto';
 import { GetCmsSectionsQueryDto } from './dto/get-cms-sections-query.dto';
 import { ReorderCmsSectionsDto } from './dto/reorder-cms-section.dto';
+import { SaveCmsSectionDto } from './dto/save-cms-section.dto';
 import { UpdateCmsSectionStatusDto } from './dto/update-cms-section-status.dto';
 import { UpdateCmsSectionDto } from './dto/update-cms-section.dto';
 import { CmsSection } from './entities/cms-section.entity';
@@ -48,54 +53,21 @@ export class CmsService {
     private readonly mediaRepository: Repository<MediaAsset>,
     private readonly auditLogsService: AuditLogsService,
     private readonly realtimeGateway: RealtimeGateway,
+    private readonly cmsVersionsService: CmsVersionsService,
+    private readonly cmsTranslationsService: CmsTranslationsService,
   ) {}
 
   async create(dto: CreateCmsSectionDto, userId: string) {
-    this.assertValidSectionForProject(
-      dto.project,
-      dto.pageKey,
-      dto.sectionKey,
-      dto.sectionType,
-    );
-
     let sectionId: string;
 
     try {
       sectionId = await this.cmsSectionRepository.manager.transaction(
         async (manager) => {
-          await this.assertNoLegacyAliasConflict(
-            dto.project,
-            dto.pageKey,
-            dto.sectionKey,
+          const savedSection = await this.createSectionRow(
             manager,
+            dto,
+            userId,
           );
-
-          if (dto.primaryMediaId) {
-            await this.validateImageMedia(
-              dto.primaryMediaId,
-              dto.project,
-              manager,
-            );
-          }
-
-          const repository = manager.getRepository(CmsSection);
-
-          const section = repository.create({
-            project: dto.project,
-            pageKey: dto.pageKey,
-            sectionKey: dto.sectionKey,
-            sectionType: dto.sectionType,
-            displayOrder: dto.displayOrder ?? 0,
-            status: ContentStatus.DRAFT,
-            createdBy: userId,
-            updatedBy: userId,
-            archivedAt: null,
-            primaryMediaId: dto.primaryMediaId ?? null,
-            publishAt: null,
-            unpublishAt: null,
-          });
-
-          const savedSection = await repository.save(section);
 
           await this.auditLogsService.record(
             {
@@ -114,6 +86,11 @@ export class CmsService {
             },
             manager,
           );
+          await this.cmsVersionsService.captureSnapshot(
+            savedSection.id,
+            userId,
+            manager,
+          );
 
           return savedSection.id;
         },
@@ -129,6 +106,124 @@ export class CmsService {
     }
 
     return this.findSectionOrThrow(sectionId);
+  }
+
+  async createWithTranslations(
+    dto: CreateCmsSectionWithTranslationsDto,
+    userId: string,
+  ) {
+    let sectionId: string;
+
+    try {
+      sectionId = await this.cmsSectionRepository.manager.transaction(
+        async (manager) => {
+          const savedSection = await this.createSectionRow(
+            manager,
+            dto,
+            userId,
+          );
+
+          const translationLanguages: LanguageCode[] = [];
+
+          for (const language of [LanguageCode.EN, LanguageCode.KM]) {
+            const translationDto = dto.translations?.[language];
+
+            if (!translationDto) {
+              continue;
+            }
+
+            await this.cmsTranslationsService.applyTranslationUpsert(
+              manager,
+              savedSection.id,
+              language,
+              translationDto,
+            );
+
+            translationLanguages.push(language);
+          }
+
+          await this.auditLogsService.record(
+            {
+              actorUserId: userId,
+              project: savedSection.project,
+              action: 'SECTION_CREATED',
+              entityType: 'CMS_SECTION',
+              entityId: savedSection.id,
+              description: `CMS section ${savedSection.sectionKey} created`,
+              metadata: {
+                pageKey: savedSection.pageKey,
+                sectionKey: savedSection.sectionKey,
+                sectionType: savedSection.sectionType,
+                displayOrder: savedSection.displayOrder,
+                translationLanguages,
+              },
+            },
+            manager,
+          );
+
+          await this.cmsVersionsService.captureSnapshot(
+            savedSection.id,
+            userId,
+            manager,
+          );
+
+          return savedSection.id;
+        },
+      );
+    } catch (error: unknown) {
+      if (this.isUniqueConstraintError(error)) {
+        throw new ConflictException(
+          'A CMS section with this project and section key already exists',
+        );
+      }
+
+      throw error;
+    }
+
+    return this.findSectionOrThrow(sectionId);
+  }
+
+  private async createSectionRow(
+    manager: EntityManager,
+    dto: CreateCmsSectionDto,
+    userId: string,
+  ): Promise<CmsSection> {
+    this.assertValidSectionForProject(
+      dto.project,
+      dto.pageKey,
+      dto.sectionKey,
+      dto.sectionType,
+    );
+
+    await this.assertNoLegacyAliasConflict(
+      dto.project,
+      dto.pageKey,
+      dto.sectionKey,
+      manager,
+    );
+
+    if (dto.primaryMediaId) {
+      await this.validateImageMedia(dto.primaryMediaId, dto.project, manager);
+    }
+
+    const repository = manager.getRepository(CmsSection);
+
+    const section = repository.create({
+      project: dto.project,
+      pageKey: dto.pageKey,
+      sectionKey: dto.sectionKey,
+      sectionType: dto.sectionType,
+      displayOrder: dto.displayOrder ?? 0,
+      status: ContentStatus.DRAFT,
+      createdBy: userId,
+      updatedBy: userId,
+      archivedAt: null,
+      primaryMediaId: dto.primaryMediaId ?? null,
+      publishAt: null,
+      unpublishAt: null,
+    });
+
+    return repository.save(section);
   }
 
   async findAll(query: GetCmsSectionsQueryDto) {
@@ -151,11 +246,6 @@ export class CmsService {
     }
 
     if (query.pageKey) {
-      // Compare case-insensitively at the DB level, not just an exact match
-      // against the (now request-side-normalized) query param. The incoming
-      // value normalizes to canonical casing before it gets here, but that
-      // doesn't help if a *stored* row's page_key is a different casing —
-      // an exact-match filter would silently exclude it either way.
       queryBuilder.andWhere('LOWER(section.pageKey) = LOWER(:pageKey)', {
         pageKey: query.pageKey,
       });
@@ -207,65 +297,13 @@ export class CmsService {
         }
 
         const originalProject = section.project;
-
-        if (dto.primaryMediaId) {
-          await this.validateImageMedia(
-            dto.primaryMediaId,
-            dto.project ?? section.project,
-            manager,
-          );
-        }
-
-        if (dto.project !== undefined) {
-          section.project = dto.project;
-        }
-
-        if (dto.pageKey !== undefined) {
-          section.pageKey = dto.pageKey;
-        }
-
-        if (dto.sectionKey !== undefined) {
-          section.sectionKey = dto.sectionKey;
-        }
-
-        if (dto.sectionType !== undefined) {
-          section.sectionType = dto.sectionType;
-        }
-
-        const identityFieldChanged =
-          dto.project !== undefined ||
-          dto.pageKey !== undefined ||
-          dto.sectionKey !== undefined ||
-          dto.sectionType !== undefined;
-
-        if (identityFieldChanged) {
-          this.assertValidSectionForProject(
-            section.project,
-            section.pageKey,
-            section.sectionKey,
-            section.sectionType,
-          );
-
-          await this.assertNoLegacyAliasConflict(
-            section.project,
-            section.pageKey,
-            section.sectionKey,
-            manager,
-            id,
-          );
-        }
-
-        if (dto.displayOrder !== undefined) {
-          section.displayOrder = dto.displayOrder;
-        }
-
-        if (dto.primaryMediaId !== undefined) {
-          section.primaryMediaId = dto.primaryMediaId;
-        }
-
         section.updatedBy = userId;
 
-        const savedSection = await repository.save(section);
+        const savedSection = await this.applySectionFieldUpdate(
+          manager,
+          section,
+          dto,
+        );
 
         await this.auditLogsService.record(
           {
@@ -279,6 +317,12 @@ export class CmsService {
               changedFields: this.getChangedFields(dto),
             },
           },
+          manager,
+        );
+
+        await this.cmsVersionsService.captureSnapshot(
+          savedSection.id,
+          userId,
           manager,
         );
 
@@ -319,6 +363,180 @@ export class CmsService {
     }
 
     return this.findSectionOrThrow(id);
+  }
+
+  async save(id: string, dto: SaveCmsSectionDto, userId: string) {
+    const notifyState: {
+      originalProject?: ProjectCode;
+      savedProject?: ProjectCode;
+      isPublic?: boolean;
+    } = {};
+
+    try {
+      await this.cmsSectionRepository.manager.transaction(async (manager) => {
+        const repository = manager.getRepository(CmsSection);
+
+        const section = await repository.findOne({
+          where: { id },
+          lock: { mode: 'pessimistic_write' },
+        });
+
+        if (!section) {
+          throw new NotFoundException('CMS section not found');
+        }
+
+        const originalProject = section.project;
+        section.updatedBy = userId;
+
+        const savedSection = await this.applySectionFieldUpdate(
+          manager,
+          section,
+          dto.section,
+        );
+
+        const translationLanguages: LanguageCode[] = [];
+
+        for (const language of [LanguageCode.EN, LanguageCode.KM]) {
+          const translationDto = dto.translations?.[language];
+
+          if (!translationDto) {
+            continue;
+          }
+
+          await this.cmsTranslationsService.applyTranslationUpsert(
+            manager,
+            id,
+            language,
+            translationDto,
+          );
+
+          translationLanguages.push(language);
+        }
+
+        await this.auditLogsService.record(
+          {
+            actorUserId: userId,
+            project: savedSection.project,
+            action: 'SECTION_SAVED',
+            entityType: 'CMS_SECTION',
+            entityId: savedSection.id,
+            description: `CMS section ${savedSection.sectionKey} saved`,
+            metadata: {
+              changedFields: this.getChangedFields(dto.section),
+              translationLanguages,
+            },
+          },
+          manager,
+        );
+
+        await this.cmsVersionsService.captureSnapshot(
+          savedSection.id,
+          userId,
+          manager,
+        );
+
+        if (savedSection.status === ContentStatus.PUBLISHED) {
+          notifyState.originalProject = originalProject;
+          notifyState.savedProject = savedSection.project;
+          notifyState.isPublic = true;
+        }
+      });
+    } catch (error: unknown) {
+      if (this.isUniqueConstraintError(error)) {
+        throw new ConflictException(
+          'A CMS section with this project and section key already exists',
+        );
+      }
+
+      throw error;
+    }
+
+    if (
+      notifyState.isPublic &&
+      notifyState.originalProject &&
+      notifyState.savedProject
+    ) {
+      if (notifyState.originalProject !== notifyState.savedProject) {
+        this.safeEmitCmsUpdated({
+          project: notifyState.originalProject,
+          sectionId: id,
+          action: CmsUpdateAction.UPDATED,
+        });
+      }
+
+      this.safeEmitCmsUpdated({
+        project: notifyState.savedProject,
+        sectionId: id,
+        action: CmsUpdateAction.UPDATED,
+      });
+    }
+
+    return this.findSectionOrThrow(id);
+  }
+
+  private async applySectionFieldUpdate(
+    manager: EntityManager,
+    section: CmsSection,
+    dto: UpdateCmsSectionDto,
+  ): Promise<CmsSection> {
+    if (dto.primaryMediaId) {
+      await this.validateImageMedia(
+        dto.primaryMediaId,
+        dto.project ?? section.project,
+        manager,
+      );
+    }
+
+    if (dto.project !== undefined) {
+      section.project = dto.project;
+    }
+
+    if (dto.pageKey !== undefined) {
+      section.pageKey = dto.pageKey;
+    }
+
+    if (dto.sectionKey !== undefined) {
+      section.sectionKey = dto.sectionKey;
+    }
+
+    if (dto.sectionType !== undefined) {
+      section.sectionType = dto.sectionType;
+    }
+
+    const identityFieldChanged =
+      dto.project !== undefined ||
+      dto.pageKey !== undefined ||
+      dto.sectionKey !== undefined ||
+      dto.sectionType !== undefined;
+
+    if (identityFieldChanged) {
+      this.assertValidSectionForProject(
+        section.project,
+        section.pageKey,
+        section.sectionKey,
+        section.sectionType,
+      );
+
+      await this.assertNoLegacyAliasConflict(
+        section.project,
+        section.pageKey,
+        section.sectionKey,
+        manager,
+        section.id,
+      );
+    }
+
+    if (dto.displayOrder !== undefined) {
+      section.displayOrder = dto.displayOrder;
+    }
+
+    if (dto.primaryMediaId !== undefined) {
+      section.primaryMediaId = dto.primaryMediaId;
+    }
+
+    const repository = manager.getRepository(CmsSection);
+
+    return repository.save(section);
   }
 
   async updateStatus(
@@ -362,6 +580,12 @@ export class CmsService {
               status: dto.status,
             },
           },
+          manager,
+        );
+
+        await this.cmsVersionsService.captureSnapshot(
+          saved.id,
+          userId,
           manager,
         );
 
@@ -438,9 +662,6 @@ export class CmsService {
       throw new NotFoundException('One or more CMS sections were not found');
     }
 
-    // Compare pageKey case-insensitively: a stored row's page_key may not be
-    // in the request's (normalized) casing, and an exact-match check would
-    // wrongly treat it as belonging to a different page.
     const hasWrongSection = sections.some(
       (section) =>
         section.project !== dto.project ||
@@ -480,6 +701,8 @@ export class CmsService {
             updatedBy: userId,
           },
         );
+
+        await this.cmsVersionsService.captureSnapshot(item.id, userId, manager);
       }
 
       await this.auditLogsService.record(
@@ -566,23 +789,6 @@ export class CmsService {
     }
   }
 
-  /**
-   * Rejects creating/updating a WATER section under a canonical
-   * (post-rename) sectionKey while a row still exists on the same page
-   * under the legacy key it was renamed from. cms_sections' unique
-   * constraint on (project, section_key) does not catch this on its own,
-   * because the legacy key's raw string (e.g. "HERO") differs from the
-   * canonical one ("home-hero") — both rows would otherwise persist side
-   * by side, the public-read compatibility shim would resolve both to the
-   * same key and publish duplicates, and the data migration would abort
-   * when it later found its rename target already taken (see Codex
-   * finding on PR #46: cms-section-registry.ts's isValidSectionForProject
-   * accepts canonical keys without checking for a coexisting legacy row).
-   *
-   * `excludeId` lets an update rename a row FROM its own legacy key TO the
-   * canonical one in a single call without tripping over its own
-   * pre-save (still-legacy) database state.
-   */
   private async assertNoLegacyAliasConflict(
     project: ProjectCode,
     pageKey: string,

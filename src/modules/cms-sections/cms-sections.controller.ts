@@ -12,9 +12,11 @@ import {
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CmsService } from './cms-sections.service';
+import { CreateCmsSectionWithTranslationsDto } from './dto/create-cms-section-with-translations.dto';
 import { CreateCmsSectionDto } from './dto/create-cms-section.dto';
 import { GetCmsSectionsQueryDto } from './dto/get-cms-sections-query.dto';
 import { ReorderCmsSectionsDto } from './dto/reorder-cms-section.dto';
+import { SaveCmsSectionDto } from './dto/save-cms-section.dto';
 import { UpdateCmsSectionStatusDto } from './dto/update-cms-section-status.dto';
 import { UpdateCmsSectionDto } from './dto/update-cms-section.dto';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -42,6 +44,17 @@ export class CmsSectionsController {
   @ApiOperation({ summary: 'Get a single CMS section with its translations' })
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.cmsService.findOne(id);
+  }
+
+  @Post('with-translations')
+  @ApiOperation({
+    summary: 'Create a CMS section with translations in one save',
+  })
+  createWithTranslations(
+    @Body() dto: CreateCmsSectionWithTranslationsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.cmsService.createWithTranslations(dto, user.id);
   }
 
   @Post()
@@ -75,6 +88,16 @@ export class CmsSectionsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.cmsService.updateStatus(id, dto, user.id);
+  }
+
+  @Patch(':id/save')
+  @ApiOperation({ summary: 'Save a CMS section and translations atomically' })
+  save(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SaveCmsSectionDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.cmsService.save(id, dto, user.id);
   }
 
   @Patch(':id')

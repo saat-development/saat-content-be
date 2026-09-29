@@ -14,12 +14,17 @@ import { MediaAsset } from '../media/entities/media-asset.entity';
 import { CmsUpdateAction } from '../realtime/cms-update-action.enum';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CmsService } from './cms-sections.service';
+import { CmsTranslationsService } from './cms-translations.service';
+import { CmsVersionsService } from './cms-versions.service';
+import { CreateCmsSectionWithTranslationsDto } from './dto/create-cms-section-with-translations.dto';
 import { CreateCmsSectionDto } from './dto/create-cms-section.dto';
 import { GetCmsSectionsQueryDto } from './dto/get-cms-sections-query.dto';
 import { ReorderCmsSectionsDto } from './dto/reorder-cms-section.dto';
+import { SaveCmsSectionDto } from './dto/save-cms-section.dto';
 import { UpdateCmsSectionDto } from './dto/update-cms-section.dto';
 import { UpdateCmsSectionStatusDto } from './dto/update-cms-section-status.dto';
 import { CmsSection } from './entities/cms-section.entity';
+import { LanguageCode } from '../../common/enums/language-code.enum';
 
 type SectionRepoMock = {
   manager: { transaction: jest.Mock };
@@ -52,6 +57,8 @@ describe('CmsService', () => {
   let manager: ReturnType<typeof buildManager>;
   let auditRecord: jest.Mock;
   let emitCmsUpdated: jest.Mock;
+  let captureSnapshot: jest.Mock;
+  let applyTranslationUpsert: jest.Mock;
   let lastSaved: Partial<CmsSection> | undefined;
 
   // Deliberately an uncurated page ("Products" has no registry entry for
@@ -115,12 +122,18 @@ describe('CmsService', () => {
 
     auditRecord = jest.fn().mockResolvedValue(undefined);
     emitCmsUpdated = jest.fn();
+    captureSnapshot = jest.fn().mockResolvedValue(undefined);
+    applyTranslationUpsert = jest
+      .fn()
+      .mockResolvedValue({ savedTranslation: {}, isCreating: true });
 
     service = new CmsService(
       sectionRepo as unknown as Repository<CmsSection>,
       managerMediaRepo as unknown as Repository<MediaAsset>,
       { record: auditRecord } as unknown as AuditLogsService,
       { emitCmsUpdated } as unknown as RealtimeGateway,
+      { captureSnapshot } as unknown as CmsVersionsService,
+      { applyTranslationUpsert } as unknown as CmsTranslationsService,
     );
   });
 
@@ -206,6 +219,123 @@ describe('CmsService', () => {
       await expect(
         service.create({ ...dto, primaryMediaId: 'missing-media' }, 'user-1'),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('captures an initial version for the retained section create route', async () => {
+      await service.create(dto, 'user-1');
+
+      expect(captureSnapshot).toHaveBeenCalledWith(
+        'section-1',
+        'user-1',
+        manager,
+      );
+    });
+  });
+
+  describe('createWithTranslations', () => {
+    const dto: CreateCmsSectionWithTranslationsDto = {
+      project: ProjectCode.WATER,
+      pageKey: 'Products',
+      sectionKey: 'hero-main',
+      sectionType: 'Hero',
+      displayOrder: 2,
+      translations: {
+        EN: { title: 'EN Title' },
+        KM: { title: 'KM Title' },
+      },
+    };
+
+    it('creates the section row the same way create() does', async () => {
+      const result = await service.createWithTranslations(dto, 'user-1');
+
+      expect(managerSectionRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          project: dto.project,
+          pageKey: dto.pageKey,
+          sectionKey: dto.sectionKey,
+          sectionType: dto.sectionType,
+          status: ContentStatus.DRAFT,
+        }),
+      );
+      expect(result.status).toBe(ContentStatus.DRAFT);
+    });
+
+    it('upserts every provided language via the shared translation helper', async () => {
+      await service.createWithTranslations(dto, 'user-1');
+
+      expect(applyTranslationUpsert).toHaveBeenCalledWith(
+        manager,
+        'section-1',
+        LanguageCode.EN,
+        dto.translations!.EN,
+      );
+      expect(applyTranslationUpsert).toHaveBeenCalledWith(
+        manager,
+        'section-1',
+        LanguageCode.KM,
+        dto.translations!.KM,
+      );
+      expect(applyTranslationUpsert).toHaveBeenCalledTimes(2);
+    });
+
+    it('upserts only the language provided when the other is omitted', async () => {
+      await service.createWithTranslations(
+        { ...dto, translations: { EN: { title: 'Only EN' } } },
+        'user-1',
+      );
+
+      expect(applyTranslationUpsert).toHaveBeenCalledTimes(1);
+      expect(applyTranslationUpsert).toHaveBeenCalledWith(
+        manager,
+        'section-1',
+        LanguageCode.EN,
+        { title: 'Only EN' },
+      );
+    });
+
+    it('creates no translations at all when none are provided', async () => {
+      await service.createWithTranslations(
+        { ...dto, translations: undefined },
+        'user-1',
+      );
+
+      expect(applyTranslationUpsert).not.toHaveBeenCalled();
+    });
+
+    it('writes exactly one SECTION_CREATED audit log entry noting which languages were included', async () => {
+      await service.createWithTranslations(dto, 'user-1');
+
+      expect(auditRecord).toHaveBeenCalledTimes(1);
+      expect(auditRecord).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'SECTION_CREATED',
+          metadata: expect.objectContaining({
+            translationLanguages: [LanguageCode.EN, LanguageCode.KM],
+          }),
+        }),
+        manager,
+      );
+    });
+
+    it('captures exactly one version snapshot — version 1 — unlike a bare create', async () => {
+      await service.createWithTranslations(dto, 'user-1');
+
+      expect(captureSnapshot).toHaveBeenCalledTimes(1);
+      expect(captureSnapshot).toHaveBeenCalledWith(
+        'section-1',
+        'user-1',
+        manager,
+      );
+    });
+
+    it('throws ConflictException on a unique constraint violation, same as create()', async () => {
+      managerSectionRepo.save.mockRejectedValueOnce(
+        makeUniqueConstraintError(),
+      );
+
+      await expect(
+        service.createWithTranslations(dto, 'user-1'),
+      ).rejects.toThrow(ConflictException);
     });
   });
 
@@ -926,6 +1056,166 @@ describe('CmsService', () => {
 
       expect(emitCmsUpdated).not.toHaveBeenCalled();
     });
+
+    it('captures a version for the retained section update route', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({ ...baseSection });
+
+      await service.update('section-1', { displayOrder: 4 }, 'user-1');
+
+      expect(captureSnapshot).toHaveBeenCalledWith(
+        'section-1',
+        'user-1',
+        manager,
+      );
+    });
+  });
+
+  describe('save', () => {
+    beforeEach(() => {
+      managerSectionRepo.findOne.mockResolvedValue({ ...baseSection });
+    });
+
+    it('applies section field updates the same way update() does', async () => {
+      const dto: SaveCmsSectionDto = {
+        section: { sectionType: 'CTA', displayOrder: 4 },
+      };
+
+      const result = await service.save('section-1', dto, 'user-1');
+
+      expect(result.sectionType).toBe('CTA');
+      expect(result.displayOrder).toBe(4);
+      expect(result.updatedBy).toBe('user-1');
+    });
+
+    it('upserts every provided translation language via the shared helper', async () => {
+      const dto: SaveCmsSectionDto = {
+        section: {},
+        translations: {
+          EN: { title: 'EN Title' },
+          KM: { title: 'KM Title' },
+        },
+      };
+
+      await service.save('section-1', dto, 'user-1');
+
+      expect(applyTranslationUpsert).toHaveBeenCalledWith(
+        manager,
+        'section-1',
+        LanguageCode.EN,
+        { title: 'EN Title' },
+      );
+      expect(applyTranslationUpsert).toHaveBeenCalledWith(
+        manager,
+        'section-1',
+        LanguageCode.KM,
+        { title: 'KM Title' },
+      );
+      expect(applyTranslationUpsert).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves the omitted language completely untouched — only EN is upserted when KM is absent', async () => {
+      const dto: SaveCmsSectionDto = {
+        section: {},
+        translations: { EN: { title: 'Only EN' } },
+      };
+
+      await service.save('section-1', dto, 'user-1');
+
+      expect(applyTranslationUpsert).toHaveBeenCalledTimes(1);
+      expect(applyTranslationUpsert).toHaveBeenCalledWith(
+        manager,
+        'section-1',
+        LanguageCode.EN,
+        { title: 'Only EN' },
+      );
+    });
+
+    it('touches no translations when none are provided', async () => {
+      await service.save(
+        'section-1',
+        { section: { displayOrder: 1 } },
+        'user-1',
+      );
+
+      expect(applyTranslationUpsert).not.toHaveBeenCalled();
+    });
+
+    it('writes exactly one SECTION_SAVED audit log entry covering both parts of the change', async () => {
+      const dto: SaveCmsSectionDto = {
+        section: { displayOrder: 4 },
+        translations: { EN: { title: 'EN Title' } },
+      };
+
+      await service.save('section-1', dto, 'user-1');
+
+      expect(auditRecord).toHaveBeenCalledTimes(1);
+      expect(auditRecord).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'SECTION_SAVED',
+          metadata: {
+            changedFields: ['displayOrder'],
+            translationLanguages: [LanguageCode.EN],
+          },
+        }),
+        manager,
+      );
+    });
+
+    it('captures exactly one version snapshot for the whole combined save', async () => {
+      const dto: SaveCmsSectionDto = {
+        section: { displayOrder: 4 },
+        translations: { EN: { title: 'EN Title' }, KM: { title: 'KM Title' } },
+      };
+
+      await service.save('section-1', dto, 'user-1');
+
+      expect(captureSnapshot).toHaveBeenCalledTimes(1);
+      expect(captureSnapshot).toHaveBeenCalledWith(
+        'section-1',
+        'user-1',
+        manager,
+      );
+    });
+
+    it('throws NotFoundException when the section is missing', async () => {
+      managerSectionRepo.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.save('missing', { section: {} }, 'user-1'),
+      ).rejects.toThrow(NotFoundException);
+      expect(captureSnapshot).not.toHaveBeenCalled();
+    });
+
+    it('throws ConflictException on a unique constraint violation', async () => {
+      managerSectionRepo.save.mockRejectedValueOnce(
+        makeUniqueConstraintError(),
+      );
+
+      await expect(
+        service.save(
+          'section-1',
+          { section: { sectionKey: 'taken' } },
+          'user-1',
+        ),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('broadcasts UPDATED when the resulting status is PUBLISHED', async () => {
+      managerSectionRepo.findOne.mockResolvedValue({
+        ...baseSection,
+        status: ContentStatus.PUBLISHED,
+      });
+
+      await service.save(
+        'section-1',
+        { section: { displayOrder: 1 } },
+        'user-1',
+      );
+
+      expect(emitCmsUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({ action: CmsUpdateAction.UPDATED }),
+      );
+    });
   });
 
   describe('update — project/sectionKey validation', () => {
@@ -1413,6 +1703,19 @@ describe('CmsService', () => {
         CmsSection,
         { id: 'b' },
         { displayOrder: 1, updatedBy: 'user-1' },
+      );
+      expect(captureSnapshot).toHaveBeenCalledTimes(items.length);
+      expect(captureSnapshot).toHaveBeenNthCalledWith(
+        1,
+        'a',
+        'user-1',
+        manager,
+      );
+      expect(captureSnapshot).toHaveBeenNthCalledWith(
+        2,
+        'b',
+        'user-1',
+        manager,
       );
       expect(auditRecord).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'SECTION_REORDERED' }),

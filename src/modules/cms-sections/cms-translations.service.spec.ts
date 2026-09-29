@@ -8,6 +8,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { CmsUpdateAction } from '../realtime/cms-update-action.enum';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CmsTranslationsService } from './cms-translations.service';
+import { CmsVersionsService } from './cms-versions.service';
 import { UpsertCmsTranslationDto } from './dto/upsert-cms-translation.dto';
 import { CmsSection } from './entities/cms-section.entity';
 import { CmsSectionTranslation } from './entities/cms-section-translation.entity';
@@ -33,8 +34,10 @@ describe('CmsTranslationsService', () => {
   let sectionRepo: { exists: jest.Mock };
   let managerTranslationRepo: Record<string, jest.Mock>;
   let managerSectionRepo: Record<string, jest.Mock>;
+  let manager: { getRepository: jest.Mock };
   let auditRecord: jest.Mock;
   let emitCmsUpdated: jest.Mock;
+  let captureSnapshot: jest.Mock;
 
   const section = {
     id: 'section-1',
@@ -59,7 +62,7 @@ describe('CmsTranslationsService', () => {
       update: jest.fn().mockResolvedValue({}),
     };
 
-    const manager = {
+    manager = {
       getRepository: jest.fn((entity) =>
         entity === CmsSection ? managerSectionRepo : managerTranslationRepo,
       ),
@@ -77,12 +80,14 @@ describe('CmsTranslationsService', () => {
     sectionRepo = { exists: jest.fn().mockResolvedValue(true) };
     auditRecord = jest.fn().mockResolvedValue(undefined);
     emitCmsUpdated = jest.fn();
+    captureSnapshot = jest.fn().mockResolvedValue(undefined);
 
     service = new CmsTranslationsService(
       translationRepo as unknown as Repository<CmsSectionTranslation>,
       sectionRepo as unknown as Repository<CmsSection>,
       { record: auditRecord } as unknown as AuditLogsService,
       { emitCmsUpdated } as unknown as RealtimeGateway,
+      { captureSnapshot } as unknown as CmsVersionsService,
     );
   });
 
@@ -170,6 +175,11 @@ describe('CmsTranslationsService', () => {
       expect(auditRecord).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'SECTION_TRANSLATION_CREATED' }),
         expect.anything(),
+      );
+      expect(captureSnapshot).toHaveBeenCalledWith(
+        'section-1',
+        'user-1',
+        manager,
       );
       expect(result.title).toBe('Hello');
       expect(managerSectionRepo.update).toHaveBeenCalledWith(
@@ -318,6 +328,11 @@ describe('CmsTranslationsService', () => {
       expect(auditRecord).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'SECTION_TRANSLATION_DELETED' }),
         expect.anything(),
+      );
+      expect(captureSnapshot).toHaveBeenCalledWith(
+        'section-1',
+        'user-1',
+        manager,
       );
     });
 

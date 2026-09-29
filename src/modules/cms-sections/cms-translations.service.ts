@@ -5,13 +5,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository } from 'typeorm';
+import { EntityManager, QueryFailedError, Repository } from 'typeorm';
 import { ContentStatus } from '../../common/enums/content-status.enum';
 import { LanguageCode } from '../../common/enums/language-code.enum';
 import { ProjectCode } from '../../common/enums/project-code.enum';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { CmsUpdateAction } from '../realtime/cms-update-action.enum';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { CmsVersionsService } from './cms-versions.service';
 import { UpsertCmsTranslationDto } from './dto/upsert-cms-translation.dto';
 import { CmsSectionTranslation } from './entities/cms-section-translation.entity';
 import { CmsSection } from './entities/cms-section.entity';
@@ -33,6 +34,7 @@ export class CmsTranslationsService {
 
     private readonly auditLogsService: AuditLogsService,
     private readonly realtimeGateway: RealtimeGateway,
+    private readonly cmsVersionsService: CmsVersionsService,
   ) {}
 
   async findAll(sectionId: string) {
@@ -79,9 +81,6 @@ export class CmsTranslationsService {
       const result = await this.translationRepository.manager.transaction(
         async (manager) => {
           const sectionRepository = manager.getRepository(CmsSection);
-          const translationRepository = manager.getRepository(
-            CmsSectionTranslation,
-          );
 
           const section = await sectionRepository.findOne({
             where: {
@@ -96,54 +95,13 @@ export class CmsTranslationsService {
             throw new NotFoundException('CMS section not found');
           }
 
-          let translation = await translationRepository.findOne({
-            where: {
+          const { savedTranslation, isCreating } =
+            await this.applyTranslationUpsert(
+              manager,
               sectionId,
               language,
-            },
-          });
-
-          const isCreating = !translation;
-
-          if (!translation) {
-            translation = translationRepository.create({
-              sectionId,
-              language,
-              title: dto.title ?? null,
-              subtitle: dto.subtitle ?? null,
-              description: dto.description ?? null,
-              contentJson: dto.contentJson ?? {},
-              buttonText: dto.buttonText ?? null,
-              buttonUrl: dto.buttonUrl ?? null,
-            });
-          } else {
-            if (dto.title !== undefined) {
-              translation.title = dto.title;
-            }
-
-            if (dto.subtitle !== undefined) {
-              translation.subtitle = dto.subtitle;
-            }
-
-            if (dto.description !== undefined) {
-              translation.description = dto.description;
-            }
-
-            if (dto.contentJson !== undefined) {
-              translation.contentJson = dto.contentJson;
-            }
-
-            if (dto.buttonText !== undefined) {
-              translation.buttonText = dto.buttonText;
-            }
-
-            if (dto.buttonUrl !== undefined) {
-              translation.buttonUrl = dto.buttonUrl;
-            }
-          }
-
-          const savedTranslation =
-            await translationRepository.save(translation);
+              dto,
+            );
 
           await sectionRepository.update(
             { id: sectionId },
@@ -165,6 +123,12 @@ export class CmsTranslationsService {
                 changedFields: this.getChangedFields(dto),
               },
             },
+            manager,
+          );
+
+          await this.cmsVersionsService.captureSnapshot(
+            sectionId,
+            userId,
             manager,
           );
 
@@ -194,6 +158,62 @@ export class CmsTranslationsService {
 
       throw error;
     }
+  }
+
+  async applyTranslationUpsert(
+    manager: EntityManager,
+    sectionId: string,
+    language: LanguageCode,
+    dto: UpsertCmsTranslationDto,
+  ): Promise<{ savedTranslation: CmsSectionTranslation; isCreating: boolean }> {
+    const translationRepository = manager.getRepository(CmsSectionTranslation);
+
+    let translation = await translationRepository.findOne({
+      where: { sectionId, language },
+    });
+
+    const isCreating = !translation;
+
+    if (!translation) {
+      translation = translationRepository.create({
+        sectionId,
+        language,
+        title: dto.title ?? null,
+        subtitle: dto.subtitle ?? null,
+        description: dto.description ?? null,
+        contentJson: dto.contentJson ?? {},
+        buttonText: dto.buttonText ?? null,
+        buttonUrl: dto.buttonUrl ?? null,
+      });
+    } else {
+      if (dto.title !== undefined) {
+        translation.title = dto.title;
+      }
+
+      if (dto.subtitle !== undefined) {
+        translation.subtitle = dto.subtitle;
+      }
+
+      if (dto.description !== undefined) {
+        translation.description = dto.description;
+      }
+
+      if (dto.contentJson !== undefined) {
+        translation.contentJson = dto.contentJson;
+      }
+
+      if (dto.buttonText !== undefined) {
+        translation.buttonText = dto.buttonText;
+      }
+
+      if (dto.buttonUrl !== undefined) {
+        translation.buttonUrl = dto.buttonUrl;
+      }
+    }
+
+    const savedTranslation = await translationRepository.save(translation);
+
+    return { savedTranslation, isCreating };
   }
 
   private safeEmitCmsUpdated(
@@ -264,6 +284,8 @@ export class CmsTranslationsService {
         },
         manager,
       );
+
+      await this.cmsVersionsService.captureSnapshot(sectionId, userId, manager);
 
       if (section.status === ContentStatus.PUBLISHED) {
         notifyState.project = section.project;

@@ -3,12 +3,14 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
   Unique,
 } from 'typeorm';
 import { User } from '../../users/entities/user.entity';
+import type { CmsSectionSnapshot } from '../interfaces/cms-section-snapshot.interface';
 import { CmsSection } from './cms-section.entity';
 
 @Entity('cms_section_versions')
@@ -17,6 +19,10 @@ import { CmsSection } from './cms-section.entity';
   'versionNumber',
 ])
 @Check('CHK_cms_section_versions_version_positive', '"version_number" > 0')
+@Index('IDX_cms_section_versions_section_content_hash', [
+  'sectionId',
+  'contentHash',
+])
 export class CmsSectionVersion {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -42,7 +48,16 @@ export class CmsSectionVersion {
   @Column({
     type: 'jsonb',
   })
-  snapshot: Record<string, unknown>;
+  snapshot: CmsSectionSnapshot;
+
+  /** SHA-256 hex digest of the canonicalized snapshot content, used to detect that this version's content is a duplicate of another version's so rollback can reuse an existing version instead of writing a new one. Null on rows written before this column existed — never backfilled, so those rows are simply invisible to the dedup lookup. */
+  @Column({
+    name: 'content_hash',
+    type: 'varchar',
+    length: 64,
+    nullable: true,
+  })
+  contentHash: string | null;
 
   @Column({
     name: 'created_by',
