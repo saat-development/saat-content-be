@@ -86,6 +86,8 @@ export interface SaatMenuOrderItem {
 
 export interface SaatMenuInvoice {
   orderId: string;
+  /** Human-readable sequential order number (e.g. 42), shown to the customer instead of orderId. */
+  orderNumber: number;
   customerName: string;
   customerPhone: string;
   items: SaatMenuOrderItem[];

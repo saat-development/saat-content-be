@@ -97,6 +97,7 @@ describe('SaatmenuClientService', () => {
           jsonResponse({
             invoice: {
               orderId: 'ORDER_001',
+              orderNumber: 42,
               customerName: 'Sok Dara',
               customerPhone: '+855 12 345 678',
               items: [
@@ -966,6 +967,7 @@ describe('SaatmenuClientService', () => {
 
       expect(invoice).toEqual({
         orderId: 'ORDER_001',
+        orderNumber: 42,
         customerName: 'Sok Dara',
         customerPhone: '+855 12 345 678',
         items: [{ productId: 'PRODUCT_001', quantity: 2, lineTotal: 240 }],

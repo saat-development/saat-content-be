@@ -42,7 +42,8 @@ describe('PublicSiteSettingsService', () => {
     addressText: 'Phnom Penh, Cambodia',
     socialLinks: { facebook: 'https://facebook.com/saatwater' },
     defaultLanguage: LanguageCode.EN,
-    footerText: 'All rights reserved',
+    footerTextEn: 'All rights reserved',
+    footerTextKm: null,
   };
 
   beforeEach(() => {
@@ -100,6 +101,8 @@ describe('PublicSiteSettingsService', () => {
       addressText: 'Phnom Penh, Cambodia',
       socialLinks: { facebook: 'https://facebook.com/saatwater' },
       defaultLanguage: LanguageCode.EN,
+      footerTextEn: 'All rights reserved',
+      footerTextKm: null,
       footerText: 'All rights reserved',
     });
   });

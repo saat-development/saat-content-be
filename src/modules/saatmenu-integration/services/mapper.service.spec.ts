@@ -145,4 +145,28 @@ describe('MapperService', () => {
       },
     );
   });
+
+  describe('mapInvoice', () => {
+    it('maps every field, including the human-readable orderNumber', () => {
+      const result = service.mapInvoice({
+        orderId: 'ORDER_001',
+        orderNumber: 42,
+        customerName: 'Sok Dara',
+        customerPhone: '+855 12 345 678',
+        items: [{ productId: 'PRODUCT_001', quantity: 2, lineTotal: 240 }],
+        total: 240,
+        currency: 'USD',
+      });
+
+      expect(result).toEqual({
+        orderId: 'ORDER_001',
+        orderNumber: 42,
+        customerName: 'Sok Dara',
+        customerPhone: '+855 12 345 678',
+        items: [{ productId: 'PRODUCT_001', quantity: 2, lineTotal: 240 }],
+        total: 240,
+        currency: 'USD',
+      });
+    });
+  });
 });

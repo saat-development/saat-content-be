@@ -16,6 +16,13 @@ export class PublicSiteSettingsDto {
   addressText: string | null;
   socialLinks: Record<string, unknown>;
   defaultLanguage: LanguageCode;
+  footerTextEn: string | null;
+  footerTextKm: string | null;
+  /**
+   * @deprecated Use `footerTextEn`/`footerTextKm` instead. Kept, mapped to
+   * `footerTextEn`, so consumers still reading this field from before the
+   * EN/KM split keep working during their migration to the new fields.
+   */
   footerText: string | null;
 
   constructor(setting: SiteSetting) {
@@ -41,7 +48,9 @@ export class PublicSiteSettingsDto {
 
     this.defaultLanguage = setting.defaultLanguage;
 
-    this.footerText = setting.footerText;
+    this.footerTextEn = setting.footerTextEn;
+    this.footerTextKm = setting.footerTextKm;
+    this.footerText = setting.footerTextEn;
   }
 
   private mapMedia(media: MediaAsset): PublicMediaDto {

@@ -79,6 +79,26 @@ export class UpdateSiteSettingDto {
   @Transform(trimNullableText)
   @IsString()
   @MaxLength(2000)
+  footerTextEn?: string | null;
+
+  @ApiPropertyOptional({ maxLength: 2000, nullable: true })
+  @IsOptional()
+  @Transform(trimNullableText)
+  @IsString()
+  @MaxLength(2000)
+  footerTextKm?: string | null;
+
+  /**
+   * @deprecated Use `footerTextEn` instead. Accepted so admin clients built
+   * before the EN/KM split still work; the service maps it onto
+   * `footerTextEn` and rejects the request if `footerTextEn` is also
+   * supplied with a different value, since the two would conflict.
+   */
+  @ApiPropertyOptional({ maxLength: 2000, nullable: true, deprecated: true })
+  @IsOptional()
+  @Transform(trimNullableText)
+  @IsString()
+  @MaxLength(2000)
   footerText?: string | null;
 
   @ApiPropertyOptional()

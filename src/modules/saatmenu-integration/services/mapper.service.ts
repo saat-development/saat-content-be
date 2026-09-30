@@ -69,6 +69,7 @@ export class MapperService {
   mapInvoice(invoice: SaatMenuInvoice): InvoiceDto {
     return {
       orderId: invoice.orderId,
+      orderNumber: invoice.orderNumber,
       customerName: invoice.customerName,
       customerPhone: invoice.customerPhone,
       items: invoice.items.map((item) => ({

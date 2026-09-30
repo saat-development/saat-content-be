@@ -69,8 +69,11 @@ export class SiteSetting {
   })
   defaultLanguage: LanguageCode;
 
-  @Column({ name: 'footer_text', type: 'text', nullable: true })
-  footerText: string | null;
+  @Column({ name: 'footer_text_en', type: 'text', nullable: true })
+  footerTextEn: string | null;
+
+  @Column({ name: 'footer_text_km', type: 'text', nullable: true })
+  footerTextKm: string | null;
 
   @Column({ name: 'maintenance_mode', type: 'boolean', default: false })
   maintenanceMode: boolean;

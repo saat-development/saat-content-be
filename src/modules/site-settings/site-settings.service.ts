@@ -47,6 +47,8 @@ export class SiteSettingsService {
     dto: UpdateSiteSettingDto,
     userId: string,
   ): Promise<SiteSetting> {
+    this.resolveDeprecatedFooterText(dto);
+
     if (!this.hasChanges(dto)) {
       throw new BadRequestException(
         'At least one site setting field is required',
@@ -82,7 +84,8 @@ export class SiteSettingsService {
           addressText: dto.addressText ?? null,
           socialLinks: dto.socialLinks ?? {},
           defaultLanguage: dto.defaultLanguage ?? LanguageCode.KM,
-          footerText: dto.footerText ?? null,
+          footerTextEn: dto.footerTextEn ?? null,
+          footerTextKm: dto.footerTextKm ?? null,
           maintenanceMode: dto.maintenanceMode ?? false,
           updatedBy: userId,
         });
@@ -147,13 +150,39 @@ export class SiteSettingsService {
       setting.defaultLanguage = dto.defaultLanguage;
     }
 
-    if (dto.footerText !== undefined) {
-      setting.footerText = dto.footerText;
+    if (dto.footerTextEn !== undefined) {
+      setting.footerTextEn = dto.footerTextEn;
+    }
+
+    if (dto.footerTextKm !== undefined) {
+      setting.footerTextKm = dto.footerTextKm;
     }
 
     if (dto.maintenanceMode !== undefined) {
       setting.maintenanceMode = dto.maintenanceMode;
     }
+  }
+
+  /**
+   * Maps the deprecated `footerText` request field onto `footerTextEn` for
+   * admin clients built before the EN/KM split, so they keep working
+   * without a coordinated cutover. Rejects the request if the caller also
+   * sent `footerTextEn` with a conflicting value, since silently picking
+   * one would surprise whichever field the caller actually intended.
+   */
+  private resolveDeprecatedFooterText(dto: UpdateSiteSettingDto): void {
+    if (dto.footerText === undefined) {
+      return;
+    }
+
+    if (dto.footerTextEn !== undefined && dto.footerTextEn !== dto.footerText) {
+      throw new BadRequestException(
+        'footerText and footerTextEn were both provided with different values; send only footerTextEn (footerText is deprecated)',
+      );
+    }
+
+    dto.footerTextEn = dto.footerText;
+    dto.footerText = undefined;
   }
 
   private hasChanges(dto: UpdateSiteSettingDto): boolean {

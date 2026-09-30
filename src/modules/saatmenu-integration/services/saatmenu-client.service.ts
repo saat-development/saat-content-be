@@ -63,6 +63,8 @@ interface RemoteProduct {
 interface RemoteOrderResponse {
   invoice: {
     orderId: string;
+    /** Human-readable sequential order number (e.g. 42), shown to the customer instead of orderId. */
+    orderNumber: number;
     customerName: string;
     customerPhone: string;
     items: Array<{
@@ -1122,6 +1124,7 @@ export class SaatmenuClientService {
 
       const invoice: SaatMenuInvoice = {
         orderId: orderResponse.invoice.orderId,
+        orderNumber: orderResponse.invoice.orderNumber,
         customerName: orderResponse.invoice.customerName,
         customerPhone: orderResponse.invoice.customerPhone,
         items: [

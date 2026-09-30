@@ -29,7 +29,8 @@ describe('SiteSettingsService', () => {
     addressText: null,
     socialLinks: {},
     defaultLanguage: LanguageCode.KM,
-    footerText: null,
+    footerTextEn: null,
+    footerTextKm: null,
     maintenanceMode: false,
     updatedBy: null,
   };
@@ -155,7 +156,7 @@ describe('SiteSettingsService', () => {
       settingRepo.findOne.mockResolvedValue(null);
 
       await expect(
-        service.update(ProjectCode.WATER, { footerText: 'hi' }, 'user-1'),
+        service.update(ProjectCode.WATER, { footerTextEn: 'hi' }, 'user-1'),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -187,6 +188,54 @@ describe('SiteSettingsService', () => {
         }),
         expect.anything(),
       );
+    });
+
+    it('maps the deprecated footerText field onto footerTextEn', async () => {
+      const existing = { ...baseSetting } as SiteSetting;
+      managerSettingRepo.findOne.mockResolvedValue(existing);
+      managerSettingRepo.save.mockImplementation(async (s) => s);
+      settingRepo.findOne.mockResolvedValue(existing);
+
+      const result = await service.update(
+        ProjectCode.WATER,
+        { footerText: 'legacy client text' },
+        'user-1',
+      );
+
+      expect(result.footerTextEn).toBe('legacy client text');
+      expect(auditRecord).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: { changedFields: ['footerTextEn'] },
+        }),
+        expect.anything(),
+      );
+    });
+
+    it('accepts footerText and footerTextEn together when they agree', async () => {
+      const existing = { ...baseSetting } as SiteSetting;
+      managerSettingRepo.findOne.mockResolvedValue(existing);
+      managerSettingRepo.save.mockImplementation(async (s) => s);
+      settingRepo.findOne.mockResolvedValue(existing);
+
+      const result = await service.update(
+        ProjectCode.WATER,
+        { footerText: 'same text', footerTextEn: 'same text' },
+        'user-1',
+      );
+
+      expect(result.footerTextEn).toBe('same text');
+    });
+
+    it('rejects footerText and footerTextEn together when they conflict', async () => {
+      settingRepo.findOne.mockResolvedValue(baseSetting);
+
+      await expect(
+        service.update(
+          ProjectCode.WATER,
+          { footerText: 'legacy value', footerTextEn: 'new value' },
+          'user-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('accepts an image owned by the same project', async () => {
@@ -228,7 +277,7 @@ describe('SiteSettingsService', () => {
           addressText: 'Phnom Penh',
           socialLinks: { facebook: 'https://facebook.com/saatwater' },
           defaultLanguage: LanguageCode.EN,
-          footerText: '© SaatWater',
+          footerTextEn: '© SaatWater',
           maintenanceMode: true,
         },
         'user-3',
@@ -242,7 +291,7 @@ describe('SiteSettingsService', () => {
           addressText: 'Phnom Penh',
           socialLinks: { facebook: 'https://facebook.com/saatwater' },
           defaultLanguage: LanguageCode.EN,
-          footerText: '© SaatWater',
+          footerTextEn: '© SaatWater',
           maintenanceMode: true,
         }),
       );
